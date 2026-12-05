@@ -417,8 +417,9 @@ Object.assign(Fx.prototype, {
       }
       if (boomed) {
         const bt = t - channel;
-        // the fireball swells, rises and cools into a mushroom
-        const s = radius * (1.05 * (1 - Math.exp(-bt * 4)) + bt * 0.14);
+        // the fireball swells, rises and cools into a mushroom. It stays inside ~0.8 of the kill radius
+        // (the blast wave carries the rest) so it never swallows the caster's camera in a flat wash
+        const s = radius * (0.8 * (1 - Math.exp(-bt * 3.2)) + bt * 0.08);
         ball.scale.set(s, s * (0.8 + bt * 0.14), s);
         ball.position.y = target.y + s * 0.25 + bt * 4.5;
         ballMat.uniforms.uT.value = t;
