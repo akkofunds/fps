@@ -156,8 +156,10 @@ function fireballMaterial() {
         // as it cools, grey-brown smoke rolls over it from the folds
         col = mix(col, vec3(0.11, 0.09, 0.08), smoothstep(0.8, 0.2, uHeat) * smoothstep(0.62, 0.38, f));
         // a ragged, thinning edge instead of a hard sphere outline, and never a wall in your face
-        float a = smoothstep(0.0, 0.3, facing + (f - 0.5) * 0.5) * 0.96;
-        a *= clamp(uHeat * 2.2, 0.0, 1.0);
+        float a = smoothstep(0.05, 0.5, facing + (f - 0.5) * 0.6) * 0.96;
+        // cooling, it doesn't fade like glass: it tears open from the folds and breaks up into wisps
+        float thr = mix(0.2, 0.8, clamp((0.55 - uHeat) / 0.55, 0.0, 1.0));
+        a *= smoothstep(thr - 0.06, thr + 0.06, f);
         a *= smoothstep(1.5, 7.0, distance(vW, cameraPosition));
         gl_FragColor = vec4(col, a);
         #include <tonemapping_fragment>

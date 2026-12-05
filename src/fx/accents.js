@@ -337,7 +337,8 @@ after('blinkFx', function (a, b) {
   this.bolt(A, Bp, { pal: 'scarlet', life: 0.22, w: 0.05, jag: 0.12, branches: 2 });
   this.glints(A, { n: 10, r: 0.9, size: 0.12, pal: 'scarlet', life: 0.6 });
 });
-// Crimson Nova: the landing gets the impact frame, a giant star, a ring of crater rocks, rings and bolts
+// Crimson Nova: the landing gets the impact frame, a giant star, a ring of crater rocks, a sweep of
+// flame round the crater and bolts
 around('nova', function (orig, target, caster, opts) {
   const T = target.clone(), rad = opts.radius;
   return orig.call(this, target, caster, { ...opts, onImpact: hook(opts.onImpact, () => {
@@ -346,7 +347,9 @@ around('nova', function (orig, target, caster, opts) {
     this.starFlash(lift(T, 5), 6, 'scarlet', { life: 0.45, rays: 1, wide: 1.4 });
     // the ground heaves up round the crater: a ring of torn rock slabs leaning outward
     this.spikes(T, { n: 44, r0: rad * 0.3, r1: rad * 0.7, len: [1.2, 3.2], w: [0.45, 0.9], elev: [0.35, 0.95], pal: 'rock', life: 2.4, wave: 0.3 });
-    for (let i = 0; i < 3; i++) this.cresRing(lift(T, 0.6 + i * 0.4), rad * (0.35 + i * 0.3), 'scarlet', { life: 0.8, spin: (i % 2 ? -1 : 1) * 2, w: rad * 0.07, delay: i * 0.08 });
+    // one sweep of flame low round the crater. (Three pink rings out to the full radius swept a
+    // glowing band right across the caster's view: neon, not fire.)
+    this.cresRing(lift(T, 0.4), rad * 0.32, 'fire', { life: 0.55, spin: 2, w: rad * 0.05 });
     this.boltBurst(lift(T, 3), 10, rad * 0.5, 'scarlet', { life: 0.32, stagger: 0.35 });
   }) });
 });
