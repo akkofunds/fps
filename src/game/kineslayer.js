@@ -292,7 +292,7 @@ export class KineSlayerKit {
         this.waves.push({ o: p, d: d.clone(), s: 0, vert, hit: new Set(), dmg: vert ? SEVER.dmg2 : SEVER.dmg1 });
         m.castAbility({ ab: 'severWave', o: p.toArray(), d: [d.x, d.z], v: vert ? 1 : 0 });
         m.fx.shake(vert ? 0.6 : 0.45); m.cam.kick += 0.05;
-        m.app.hud.dashImpact();
+        if (m.app.impactPulse) m.app.impactPulse(vert ? 0.8 : 0.6);
       } });
     }
   }

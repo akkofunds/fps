@@ -97,7 +97,7 @@ export class MeleeCombo {
         // hit-stop feel: a kick of the camera, a jolt of shake; the finisher gets impact frames
         m.cam.kick += h.fin ? 0.05 : 0.018;
         m.fx.shake(h.fin ? 0.45 : 0.14);
-        if (h.fin) m.app.hud.dashImpact();
+        if (h.fin && m.app.impactPulse) m.app.impactPulse(0.9);
       }
     } });
   }
