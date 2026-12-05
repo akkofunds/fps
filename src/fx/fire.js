@@ -50,6 +50,20 @@ function drape(mesh, x, z, lift = 0.06, world = null) {
   mesh.geometry.computeBoundingSphere();
 }
 
+// a lumpy rock: an icosphere with each corner pushed in or out at random (shared corners move together,
+// so it stays closed)
+function lumpyRock(r, detail, amt) {
+  const g = new THREE.IcosahedronGeometry(r, detail), pos = g.attributes.position, k = new Map();
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${pos.getX(i).toFixed(3)},${pos.getY(i).toFixed(3)},${pos.getZ(i).toFixed(3)}`;
+    let f = k.get(key);
+    if (f === undefined) { f = 1 + (R() * 2 - 1) * amt; k.set(key, f); }
+    pos.setXYZ(i, pos.getX(i) * f, pos.getY(i) * f, pos.getZ(i) * f);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 export class Fx {
   constructor(scene, world, nLights = 4, maxParticles = 9000) {
     this.scene = scene; this.world = world;
@@ -239,8 +253,11 @@ export class Fx {
     tele.renderOrder = 3;
     drape(tele, target.x, target.z, 0.08, this.world);
     this.scene.add(tele);
-    const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.7, 0.2) }));
-    const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(1.2, 0), new THREE.MeshLambertMaterial({ color: 0x2a1a14, emissive: 0x301005, flatShading: true }));
+    // a molten core inside a lumpy, irregular crust: the glow shows through only where the crust dips,
+    // as uneven cracks (a regular shell round a regular core read as a soccer ball)
+    const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.7, 0.2) }));
+    const shell = new THREE.Mesh(lumpyRock(1.18, 1, 0.2), new THREE.MeshLambertMaterial({ color: 0x2a1a14, emissive: 0x301005, flatShading: true }));
+    shell.scale.set(1, 0.85 + R() * 0.2, 0.9 + R() * 0.2);
     rock.add(shell); this.scene.add(rock);
     const from = new THREE.Vector3(target.x - 14, target.y + 45, target.z + 8);
     let t = 0;

@@ -86,7 +86,33 @@ Object.assign(Fx.prototype, {
     return s;
   },
 
-  // ---------------------------------------------------------------- M1: blade trail along the spear
+  // ---------------------------------------------------------------- M1: crimson cuts (fx/crescent.js)
+  // the swing: a crescent in the plane the spear sweeps through. o: his feet; F: facing; i: combo hit
+  spearSwing(o, F, i) {
+    F = new THREE.Vector3(F.x, 0, F.z).normalize();
+    const Rt = new THREE.Vector3(-F.z, 0, F.x), U = new THREE.Vector3(0, 1, 0);
+    const c = new THREE.Vector3(o.x, o.y + 1.1, o.z).addScaledVector(F, 0.35);
+    if (i === 3) {   // the thrust: a straight streak and air rings twisting round the spear
+      this.effects.push(this._after(0.08, () => this.slashLine(c.clone().addScaledVector(F, 0.2), c.clone().addScaledVector(F, 3.4), 0.12, 0.22, [2.4, 1.0, 0.9])));
+      for (let k = 0; k < 2; k++) this.crescent({ c: c.clone().addScaledVector(F, 1.2 + k * 0.8), e1: U, e2: Rt, r: 0.45 + k * 0.15, w: 0.14, ang: 5.4, rot: R() * 6.283, pal: 'crimson', sweep: 0.08, life: 0.28, spin: 9, face: 0, delay: 0.09 + k * 0.03 });
+      return;
+    }
+    const e1 = i === 0 ? Rt.clone().multiplyScalar(0.75).addScaledVector(U, 0.7) : i === 1 ? Rt.clone().multiplyScalar(-1).addScaledVector(U, 0.12) : Rt.clone().multiplyScalar(-0.7).addScaledVector(U, -0.6);
+    this.crescent({ c, e1, e2: F, r: 1.75, w: 0.5, ang: Math.PI + 0.5, rot: -0.25, pal: 'crimson', sweep: 0.075, life: 0.3, tail: 0.6, face: 0.25, delay: 0.05 });
+    this.crescent({ c, e1, e2: F, r: 1.95, w: 0.1, ang: Math.PI + 0.2, rot: -0.1, pal: 'crimson', sweep: 0.09, life: 0.26, tail: 0.7, thin: 1, shade: 0.1, lines: 8, face: 0.25, delay: 0.06 });
+  },
+  // the cut landing: a crescent through the target bowing toward the attacker, a star on a heavy one
+  spearCut(p, dir, heavy) {
+    const F = new THREE.Vector3(dir.x, 0, dir.z).normalize(), Rt = new THREE.Vector3(-F.z, 0, F.x), U = new THREE.Vector3(0, 1, 0);
+    const a = (R() - 0.5) * 2.2;
+    const ax = Rt.clone().multiplyScalar(Math.cos(a)).addScaledVector(U, Math.sin(a));
+    const r = heavy ? 1.5 : 1.1;
+    this.crescent({ c: p.clone().addScaledVector(F, -r * 0.85), e1: ax.clone().negate(), e2: F, r, w: r * 0.3, ang: Math.PI + 0.4, rot: -0.2, pal: 'crimson', sweep: 0.06, life: heavy ? 0.36 : 0.26, tail: 0.6, face: 0.35 });
+    this.streaks(p, { n: heavy ? 10 : 5, dir: F, cone: 0.6, speed: [5, 12], life: [0.12, 0.3], color: [3.0, 1.0, 0.8, 1], w: 0.028, len: 0.04, drag: 3, grav: 3 });
+    if (heavy) { this.starFlash(p, 1.1, 'crimson', { life: 0.26, rays: 0.5 }); this.glints(p, { n: 6, r: 0.8, pal: 'crimson', life: 0.4 }); }
+  },
+
+  // ---------------------------------------------------------------- M1: blade trail along the spear (unused)
   // getSeg(k, out): a point along the spear (0 = butt, 1 = tip); o: his feet
   slashSwing(getSeg, dir, i, o) {
     const fin = i === 3, dur = fin ? 0.26 : 0.2;
@@ -192,18 +218,23 @@ Object.assign(Fx.prototype, {
     }
     for (let i = 0; i < 14; i++) this.fire.emit(o.x + (R() - 0.5) * 0.5, o.y + R() * 0.4, o.z + (R() - 0.5) * 0.5, (R() - 0.5) * 2, 10 + R() * 8, (R() - 0.5) * 2, 0.22, 0.06, 0.02, WIND, WIND_E, 3, 0);
     this.groundShock(o, 1.6, { dur: 0.36 });
-    for (let k = 0; k < 2; k++) this.arc({ c: new THREE.Vector3(o.x, o.y + 0.6 + k * 1.2, o.z), e1: new THREE.Vector3(Math.cos(k * 2), 0, Math.sin(k * 2)), e2: new THREE.Vector3(-Math.sin(k * 2), 0.0, Math.cos(k * 2)), r: 0.9, angle: 5.5, w: 0.18, spiral: 0.6, twist: 2.5, dur: 0.4, head: 0.4, grow: 0.3, core: [1.5, 1.55, 1.65], edge: [0.45, 0.5, 0.6], ink: 0.5, sparks: 0, delay: k * 0.06 });
+    // two crimson cuts spiralling up round him as he goes
+    const c = new THREE.Vector3(o.x, o.y + 0.5, o.z);
+    for (let k = 0; k < 2; k++) {
+      const a = R() * 6.283, e1 = new THREE.Vector3(Math.cos(a), 0.25, Math.sin(a)), e2 = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+      this.crescent({ c: c.clone().setY(c.y + k * 1.1), e1, e2: k ? e2.negate() : e2, r: 1.2 + k * 0.3, w: 0.42, ang: 4.6, pal: 'crimson', sweep: 0.12, life: 0.4, spiral: 0.35, curl: 0.25, spin: 4, face: 0, delay: k * 0.05 });
+    }
+    this.glints(c, { n: 8, r: 1.2, pal: 'crimson', up: 2.5, life: 0.5 });
     this.scorch(o.x, o.z, 1.1, 5);
   },
-  // the dive: a falling streak from the jump point to the target
+  // the dive: a falling streak from the jump point to the target, and a cut ring marking the spot
   skyDive(from, to) {
-    this.slashLine(new THREE.Vector3(from.x, from.y + 1, from.z), new THREE.Vector3(to.x, to.y + 0.8, to.z), 0.3, 0.4, [1.7, 1.8, 2.0]);
-    // a warning mark where he will land
+    this.slashLine(new THREE.Vector3(from.x, from.y + 1, from.z), new THREE.Vector3(to.x, to.y + 0.8, to.z), 0.3, 0.4, [1.9, 0.9, 0.8]);
+    const c = new THREE.Vector3(to.x, to.y + 0.12, to.z);
+    this.crescent({ c, e1: new THREE.Vector3(1, 0, 0), e2: new THREE.Vector3(0, 0, 1), r: 2.6, w: 0.22, ang: 5.8, rot: R() * 6.283, pal: 'crimson', sweep: 0.3, life: 0.55, spin: 3, thin: 1, shade: 0.3, face: 0 });
     this.groundShock(to, 2.2, { dur: 0.45, grow: 0.3, ink: 0.6 });
   },
   skySlam(c) {
-    this.vortex(new THREE.Vector3(c.x, c.y + 0.8, c.z), { size: 1.3, pal: GLOSS.crimson, dur: 0.7, ribbons: 12 });
-    this.liquidSlash(new THREE.Vector3(c.x, c.y + 0.5, c.z), new THREE.Vector3(1, 0, 0), 2.2, GLOSS.crimson, 0.05);
     for (let i = 0; i < 46; i++) {
       const a = R() * 6.283, sp = 4 + R() * 9;
       this.smoke.emit(c.x, c.y + 0.15, c.z, Math.cos(a) * sp, 0.6 + R() * 2.4, Math.sin(a) * sp, 0.7 + R() * 0.5, 0.5, 2.2, DUST0, DUST1, 2.4, 0.4);
@@ -213,18 +244,21 @@ Object.assign(Fx.prototype, {
       const a = R() * 6.283, sp = 3 + R() * 5;
       this.fire.emit(c.x + Math.cos(a) * 0.5, c.y + 0.2, c.z + Math.sin(a) * 0.5, Math.cos(a) * sp, 6 + R() * 6, Math.sin(a) * sp, 0.7 + R() * 0.4, 0.09, 0.07, [0.5, 0.42, 0.32, 1], [0.35, 0.3, 0.24, 1], 0.5, -22);
     }
-    // radial cracks of light along the ground
-    for (let k = 0; k < 6; k++) {
-      const a = k / 6 * 6.283 + R() * 0.4, l = 2.6 + R() * 1.6;
-      this.slashLine(new THREE.Vector3(c.x, c.y + 0.08, c.z), new THREE.Vector3(c.x + Math.cos(a) * l, c.y + 0.08, c.z + Math.sin(a) * l), 0.14, 0.4, [2.4, 2.4, 2.6]);
+    // the impact: a two-tone frame, the star, the ground cut into red-hot shards in a ring, a flat
+    // crimson swirl and two cut rings racing out round it
+    this.impactFrame('crimson');
+    const mid = new THREE.Vector3(c.x, c.y + 0.9, c.z), flat = new THREE.Vector3(c.x, c.y + 0.15, c.z);
+    this.starFlash(mid, 2.4, 'crimson', { life: 0.42, rays: 0.6, wide: 1.6 });
+    this.spikes(c, { n: 22, pal: 'crimson', r0: 0.9, r1: 3.6, len: [0.7, 2.0], w: [0.14, 0.32], life: 0.95, wave: 0.12 });
+    this.vortexDisc({ c: flat, n: new THREE.Vector3(0, 1, 0), r: 3.4, pal: 'crimson', life: 0.75, spin: 6, hole: 0.04, shade: 0.55 });
+    for (let k = 0; k < 2; k++) {
+      this.crescent({ c: flat, e1: new THREE.Vector3(1, 0, 0), e2: new THREE.Vector3(0, 0, k ? -1 : 1), r: 2.6 + k * 0.9, w: 0.9 - k * 0.3, ang: 5.4, rot: R() * 6.283, pal: 'crimson', sweep: 0.1, life: 0.5, spin: 5, face: 0, delay: k * 0.04 });
     }
-    this.fire.emit(c.x, c.y + 0.6, c.z, 0, 0, 0, 0.1, 2.2, 4.4, [2.6, 2.6, 2.8, 1], STEEL_E, 0, 0);
+    this.glints(mid, { n: 16, r: 2.4, pal: 'crimson', life: 0.7, stagger: 0.3 });
+    this.streaks(mid, { n: 18, cone: 1, up: 0.5, speed: [8, 18], life: [0.2, 0.45], color: [3.0, 1.0, 0.8, 1], w: 0.035, len: 0.05, drag: 3, grav: 4 });
     this.groundShock(c, 2.4, { dur: 0.5, grow: 1.4 });
     this.windSwirl(c, 7, { life: 1.0 });
-    this.slashDisc(new THREE.Vector3(c.x, c.y + 0.5, c.z), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), 6, SLASH_PAL.crimson, { spin: 6, life: 0.45, shards: 14 });
-    this.groundShock(c, 1.4, { dur: 0.36, grow: 1.0, core: [1.8, 1.8, 1.9] });
-    this.impactStar(new THREE.Vector3(c.x, c.y + 0.7, c.z), 2.6, null, 0.18);
-    this.light(c, 20, 12, 0.2, 0xe8eeff);
+    this.light(c, 22, 12, 0.25, 0xff4030);
     this.scorch(c.x, c.z, 2.6, 8);
   },
 
@@ -386,22 +420,15 @@ Object.assign(Fx.prototype, {
   },
 
   // ---------------------------------------------------------------- V: Severing Whirlwind
-  // rings of red cuts spinning round him, one per tick, and the grey wind left on the ground
+  // the spinning cut: crossing scratches and glints as he plants, then a fat crimson crescent sweeps
+  // all the way round him over a dark glassy swirl, a cut flashes across the middle on every tick,
+  // a star flash, and one last thin crescent races round the rim (fx/crescent.js vortexSlash)
   whirlwind(getPos, n, gap) {
-    const up = new THREE.Vector3(0, 1, 0);
-    for (let i = 0; i < n; i++) {
-      setTimeout(() => {
-        const p = getPos();
-        const a = R() * 6.283, e1 = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), e2 = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
-        const tilt = (R() - 0.5) * 0.3;
-        e1.y = tilt; e1.normalize();
-        this.ribbon(new THREE.Vector3(p.x, p.y + 1.0 + (i % 2) * 0.25, p.z), e1, i % 2 ? e2.clone().negate() : e2, 2.6, 5.2, { pal: GLOSS.crimson, w: 0.75, sweep: 0.1, life: 0.36, helix: (i % 2 ? -0.5 : 0.5), grow: 0.25 });
-        this.ribbon(new THREE.Vector3(p.x, p.y + 0.8 + (i % 2) * 0.25, p.z), e1.clone().applyAxisAngle(up, 0.8), i % 2 ? e2.clone().negate().applyAxisAngle(up, 0.8) : e2.clone().applyAxisAngle(up, 0.8), 3.1, 4.2, { pal: GLOSS.crimson, w: 0.3, sweep: 0.12, life: 0.4, delay: 0.04, grow: 0.3 });
-        if (i === n - 1) this.starBurst(new THREE.Vector3(p.x, p.y + 1.2, p.z), 4, 0.5, GLOSS.crimson, 2.4);
-        if (i === 0) this.windSwirl(p, 7.5, { life: n * gap + 0.4 });
-        void up;
-      }, (0.08 + i * gap) * 1000);
-    }
+    const dur = n * gap + 0.35;
+    this.vortexSlash((out) => { const p = getPos(); return out.set(p.x, p.y + 0.75, p.z); }, { pal: 'crimson', r: 2.9, dur, n, tilt: 0.14, windup: 0.08 });
+    const p = getPos();
+    this.windSwirl(p, 7.5, { life: dur + 0.3 });
+    this._groundDust && this._groundDust(p.clone(), 1.4, 0.45);
   },
 
   // ---------------------------------------------------------------- X: Heavenly Severance
@@ -421,6 +448,13 @@ Object.assign(Fx.prototype, {
     } });
     this.scorch(o.x, o.z, 2.2, 6);
     this.light(c, 18, 10, dur, 0xff2a1a);
+    this.vortexDisc({ c: new THREE.Vector3(o.x, o.y + 0.12, o.z), n: new THREE.Vector3(0, 1, 0), r: 3.2, pal: 'crimson', life: dur + 0.25, spin: -3, hole: 0.08, shade: 0.6 });
+    for (let k = 0; k < 3; k++) {
+      const a = R() * 6.283, tl = 0.3 + R() * 0.5;
+      const e1 = new THREE.Vector3(Math.cos(a), Math.sin(tl), Math.sin(a)), e2 = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+      this.crescent({ c, e1, e2, r: 1.5 + k * 0.35, w: 0.35, ang: 4.2, pal: 'crimson', sweep: 0.14, life: 0.45, spin: 6, face: 0.15, delay: k * (dur / 3) });
+    }
+    this.glints(c, { n: 18, r: 2.6, pal: 'crimson', life: 0.6, stagger: dur, drift: 0.2 });
   },
   // the release: a giant crescent (flat or upright) racing down the line, 10 m wide, cutting the
   // ground open behind it
@@ -428,31 +462,21 @@ Object.assign(Fx.prototype, {
     this.liquidSlash(new THREE.Vector3(o.x, o.y + 1.1, o.z), dir, 1.7, GLOSS.crimson, vert ? 1.6 : 0.1);
     this.starBurst(new THREE.Vector3(o.x, o.y + 1.3, o.z).addScaledVector(dir, 1.5), 3, 0.6, GLOSS.crimson, 1.4);
     const up = new THREE.Vector3(0, 1, 0), D = dir.clone().setY(0).normalize();
-    // both crescents face down the line (so the caster sees them face-on as they tear away):
-    // the flat one is a wide, low arch across the field, the upright one a tall crescent on end
-    const S = width * 1.35, side = new THREE.Vector3(-D.z, 0, D.x);
+    // both crescents face down the line (so the caster sees them face-on as they tear away): the
+    // flat one a wide, low arch across the field, the upright one a tall crescent on end
+    const side = new THREE.Vector3(-D.z, 0, D.x);
+    const base = new THREE.Vector3(o.x, o.y + (vert ? 1.6 : 0.4), o.z);
+    let s = 0;
+    const follow = (out) => out.copy(base).addScaledVector(D, s);
+    const life = len / speed + 0.3;
+    const R0 = width * 0.62;
     const e1 = vert ? up.clone().negate() : side.clone(), e2 = vert ? side.clone() : up.clone();
-    const n = new THREE.Vector3().crossVectors(e1, e2);
-    const P = SLASH_PAL.crimson;
-    const layers = [['blade', P.glow, true, 1.12, 0.7], ['shade', P.ink, false, 1.04, 0.65], ['trail', P.hi, false, 0.97, 0.9], ['blade', P.core, false, 1, 1], ['thin', P.hi, false, 1.05, 1]];
-    const g = new THREE.Group(); this.scene.add(g);
-    const mats = [];
-    layers.forEach(([tx, col, add, sc, al], i) => {
-      const mat = new THREE.MeshBasicMaterial({ map: slashTex(tx), color: new THREE.Color(...col), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, fog: false });
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(S * sc, S * sc * 0.42), mat);   // squashed: a long, flat crescent
-      q.position.z = (i - 2) * 0.04; q.renderOrder = 4 + i; g.add(q); mats.push([mat, al]);
-    });
-    g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(e1, e2, n));
-    const base = new THREE.Vector3(o.x, o.y + (vert ? 1.6 : 0.9), o.z);
-    const off = 0;
-    let t = 0, s = 0, lastScar = 0;
+    this.crescent({ c: base.clone(), e1, e2, r: R0, w: R0 * 0.34, ang: Math.PI * 0.94, rot: 0.1, pal: 'crimson', sweep: 0.09, life, tail: 0.15, face: 0, sq: vert ? 1 : 0.42, follow, flash: 1 });
+    this.crescent({ c: base.clone(), e1, e2, r: R0 * 1.1, w: R0 * 0.07, ang: Math.PI * 0.86, rot: 0.2, pal: 'crimson', sweep: 0.11, life: life * 0.95, tail: 0.2, thin: 1, shade: 0.15, lines: 8, face: 0, sq: vert ? 1 : 0.42, follow });
+    this.crescent({ c: base.clone(), e1, e2, r: R0 * 0.8, w: R0 * 0.16, ang: Math.PI * 0.8, rot: 0.3, pal: 'crimson', sweep: 0.13, life: life * 0.85, tail: 0.25, alpha: 0.7, face: 0, sq: vert ? 1 : 0.42, follow });
+    let t = 0, lastScar = 0, lastSpk = 0;
     this.effects.push({ update: (dt) => {
       t += dt; s = Math.min(len, s + speed * dt);
-      const k = s / len;
-      g.position.copy(base).addScaledVector(D, s - off);
-      const grow = 0.75 + 0.25 * Math.min(1, t / 0.12);
-      g.scale.setScalar(grow);
-      for (const [mat, al] of mats) mat.opacity = al * (k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25);
       // the front: red sparks, torn-up dust, and (flat cut) the ground split open behind it
       const fx = base.x + D.x * s, fz = base.z + D.z * s;
       for (let q = 0; q < 6; q++) { const u = (R() - 0.5) * width * (vert ? 0.2 : 1); this.fire.emit(fx - D.z * u, base.y + (vert ? (R() - 0.3) * 5 : (R() - 0.5) * 0.6), fz + D.x * u, D.x * 6, R() * 2, D.z * 6, 0.25, 0.08, 0.02, [1.8, 0.35, 0.25, 1], [0.6, 0.03, 0.02, 0], 2, 0); }
@@ -462,11 +486,16 @@ Object.assign(Fx.prototype, {
         for (let q = 0; q < 5; q++) { const u = (R() - 0.5) * width * 0.8; this.smoke.emit(fx - D.z * u, gy + 0.1, fz + D.x * u, D.x * 2 + (R() - 0.5) * 2, 0.6 + R(), D.z * 2 + (R() - 0.5) * 2, 0.7, 0.45, 1.6, [0.45, 0.4, 0.36, 0.55], [0.5, 0.46, 0.42, 0], 2.4, 0.1); }
         if (!vert) this.scorch(fx, fz, 0.9, 8);
       }
-      if (t > len / speed + 0.25) { this.scene.remove(g); g.traverse((q) => { if (q.geometry) q.geometry.dispose(); if (q.material) q.material.dispose(); }); return false; }
-      return true;
+      // the ground torn open into red shards along the cut
+      if (s - lastSpk > 4 && s < len) {
+        lastSpk = s;
+        this.spikes(new THREE.Vector3(fx, o.y, fz), { n: vert ? 5 : 8, pal: 'crimson', r0: 0.2, r1: vert ? 1.4 : width * 0.45, len: [0.6, 1.6], w: [0.12, 0.26], life: 0.8, dir: D, cone: 2.4, wave: 0.05 });
+      }
+      return t < life;
     } });
     // the moment of release
-    this.impactStar(base.clone().addScaledVector(D, 1.5), 3.6, [1.9, 0.6, 0.5], 0.2);
+    this.impactFrame('crimson', { dur: 0.1 });
+    this.starFlash(base.clone().addScaledVector(D, 1.5), 3.2, 'crimson', { life: 0.45, rays: 0.6, wide: 1.8 });
     this.slashLine(base.clone().addScaledVector(D, 0.5), base.clone().addScaledVector(D, len), vert ? 0.2 : 0.35, 0.5, [1.9, 0.5, 0.4]);
     this.light(base, 30, 18, 0.3, 0xff3020);
   },

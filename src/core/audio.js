@@ -294,6 +294,18 @@ const loops = new Map();
 Object.assign(SFX, {
   swing: [0.3, (oc, o) => { whoosh(oc, o, 0, 0.18, 700, 3200, 0.8, 641); click(oc, o, 0, 0.25, 1800); }, { level: 0.5 }],
   punchHit: [0.45, (oc, o) => { click(oc, o, 0, 1, 2600); thump(oc, o, 0, 180, 60, 0.16, 1); noise(oc, o, { dur: 0.18, type: 'lowpass', f: [3000, 400], env: [[0.002, 0.8], [0.18, 0]], seed: 643 }); }, { reverb: 0.1, tau: 0.2, drive: 2.2, level: 0.75 }],
+  // flesh: a wet, slapping squelch under the blow (a band of noise sweeping down, with a quick
+  // resonant gulp), and on heavy blows a dry bone crack on top
+  flesh: [0.5, (oc, o) => {
+    noise(oc, o, { dur: 0.16, type: 'bandpass', f: [2400, 700], Q: 2.2, env: [[0.003, 0.9], [0.05, 0.45], [0.16, 0]], seed: 661 });
+    noise(oc, o, { t0: 0.012, dur: 0.12, type: 'bandpass', f: [900, 320], Q: 5, env: [[0.004, 0.55], [0.12, 0]], seed: 663 });
+    thump(oc, o, 0, 120, 70, 0.1, 0.6);
+  }, { reverb: 0.06, tau: 0.15, drive: 1.6, level: 0.7 }],
+  boneCrack: [0.6, (oc, o) => {
+    click(oc, o, 0, 1, 4200); click(oc, o, 0.012, 0.8, 3000); click(oc, o, 0.03, 0.5, 2200);
+    noise(oc, o, { dur: 0.09, type: 'highpass', f: [5200, 1800], env: [[0.001, 0.9], [0.09, 0]], seed: 667 });
+    thump(oc, o, 0, 95, 45, 0.18, 0.7);
+  }, { reverb: 0.12, tau: 0.25, drive: 2.6, level: 0.8 }],
   punchHeavy: [1.0, (oc, o) => { click(oc, o, 0, 1, 1600); thump(oc, o, 0, 140, 34, 0.45, 1); noise(oc, o, { dur: 0.6, type: 'lowpass', f: [6000, 900, 150], env: [[0.002, 1], [0.1, 0.5], [0.6, 0]], seed: 645 }); whoosh(oc, o, 0.02, 0.4, 2400, 400, 0.6, 647); }, { reverb: 0.3, tau: 0.45, drive: 3, level: 0.95 }],
 });
 

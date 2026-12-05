@@ -12,6 +12,12 @@ import '../fx/melee.js';
 import '../fx/heavenly.js';
 import { ChessWorld, miniBoard, MONO as MONO_PAL } from '../fx/chess.js';
 import { PLATE, WING_ROOT } from '../fx/ink.js';
+import '../fx/vfx.js';
+import '../fx/vfx2.js';
+import { GORE } from '../fx/gore.js';
+import '../fx/realism.js'; // swaps the anime building blocks for physical ones
+import '../fx/crescent.js'; // reference-style crescents, star flashes, lightning, spikes, impact frames
+import '../fx/accents.js'; // last: those pieces layered over every kit's moves
 import { CHECKMATE, ROOK, QUEEN } from './manipulator.js';
 import { ORB as INK_ORB, ERUPT as INK_ERUPT, TALISMAN, WING_SHOT } from './inkweaver.js';
 const PLATE_D = 16;        // metres from the camera to the wing shot's backdrop plate
@@ -117,6 +123,7 @@ export class Match {
     this.camera = new THREE.PerspectiveCamera(app.settings.fov, app.aspect, 0.08, 3000);
     const Q = this.map.Q;
     this.fx = new Fx(this.scene, this.world, Q.lights, Q.particles);
+    this.fx.cam = this.camera; // gore turns its flipbooks to the blow on screen — needs the camera from the first hit
     // without bloom, additive HDR fire saturates to white; tone it down
     if (!app.composer || app.noPost) this.fx.fire.mat.uniforms.uGain.value = 0.55;
     this.proj = new Projectiles(this);
@@ -286,6 +293,34 @@ export class Match {
     this.sendToHost({ t: 'ev', k: 'ab', ...data });
   }
 
+  // every hit that lands draws blood: spells, beams, blasts, rams. Melee already bleeds at the exact
+  // fist/blade contact (hitReal), so a hit right after one of those is skipped. Burns don't bleed.
+  _spellGore(e, dmg, ab, src) {
+    if (!GORE.on || !e.view || ab === 'burn' || dmg < 2) return;
+    const now = this.time;
+    const small = dmg < 6;
+    if (now - (e.goreT || -9) < (small ? 0.32 : 0.14)) return;
+    const p = e.view.rig && e.view.rig.bones[3] ? e.view.rig.bones[3].getWorldPosition(new THREE.Vector3()) : e.pos.clone().add(tmpV.set(0, 1.2, 0));
+    if (this.fx.goreRecent && this.fx.goreRecent(p, 1.6, 0.3)) return;
+    e.goreT = now;
+    const dir = new THREE.Vector3();
+    if (src && src !== e) dir.set(e.pos.x - src.pos.x, 0, e.pos.z - src.pos.z);
+    if (dir.lengthSq() < 1e-4) dir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+    dir.normalize(); dir.y = 0.25;
+    const power = Math.max(0.45, Math.min(2.2, dmg / 18));
+    const ink = !!(src && src.mage === 'inkweaver');
+    p.addScaledVector(dir, -0.12);
+    this.fx.bloodHit(p, dir, power, { ink });
+    if (!ink) e.view.blood.wound(p, 0.07 + power * 0.035);
+    this.sound('flesh', p, Math.min(0.8, 0.3 + dmg / 60), 26);
+    if (dmg >= 22) {
+      // a heavy blow opens an artery: it pumps blood with the heartbeat, and tears bits out
+      const vv = e, hp = (out) => (vv.alive && vv.view ? vv.view.rig.bones[3].getWorldPosition(out) : null);
+      this.fx.spurt(hp, dir, Math.min(2.6, dmg / 14), Math.min(1.6, dmg / 26), ink);
+      if (dmg >= 30 && !ink) this.fx.goreChunks(p, dir, Math.min(7, Math.round(dmg / 9)), power);
+    }
+  }
+
   reportHit(target, dmg, ab, extra = {}) {
     if (!target || !target.alive) return;
     const msg = { t: 'hit', v: target.n, dmg, ab, head: extra.head ? 1 : 0 };
@@ -340,46 +375,49 @@ export class Match {
       // ---------------- M1 combo (Shoto / Sorcerer)
       case 'm1': {
         const i = Number(d.i) || 0, fin = i === 3, dir = tmpV2.set(Number(d.d[0]) || 0, 0, Number(d.d[1]) || 1);
-        if (d.s === 'spear') {
-          this.fx.slashSwing((k, out) => e.view.weaponTip(out, k), dir.clone(), i, Array.isArray(d.o) ? new THREE.Vector3().fromArray(d.o) : e.pos.clone());
+        if (d.s === 'spear') {   // the spear: a crimson crescent in the plane of each swing
+          this.fx.spearSwing(e.pos, dir, i);
           if (!local) this.sound('slash', e.pos, 0.5, 22);
           break;
         }
         const o = Array.isArray(d.o) ? new THREE.Vector3().fromArray(d.o) : e.pos.clone();
-        if (d.s === 'chess') { // the Manipulator: right straight, elbow, low kick, palm
-          const getC = i === 2 ? (out) => e.view.rig.bones[20].getWorldPosition(out) : i === 1 ? (out) => e.view.rig.bones[12].getWorldPosition(out) : (out) => e.view.palmWorld('R', out);
-          this.fx.chessSwing(o, new THREE.Vector3(dir.x, 0, dir.z).normalize(), i, getC);
+        if (d.s === 'chess') { // the Manipulator: right straight, elbow, low kick, palm (bare hands)
           if (!local) this.sound(fin ? 'kick' : 'swing', e.pos, 0.5, 22);
           break;
         }
+        void o;
+        // Shoto's fists burn (right) and freeze (left); the kick does both
         const getP = fin ? (out) => e.view.rig.bones[20].getWorldPosition(out) : (out) => e.view.palmWorld(i === 1 ? 'R' : 'L', out);
-        this.fx.punchSwing(getP, dir.clone(), d.s, i, o);
+        if (!d.s || d.s === 'frostflame') this.fx.fistTrail(getP, fin ? 0.3 : 0.18, i === 1 ? 'fire' : fin ? (Math.random() < 0.5 ? 'fire' : 'ice') : 'ice');
         if (!local) this.sound(fin ? 'kick' : 'swing', e.pos, 0.5, 22);
         break;
       }
       case 'm1hit': {
         const p = new THREE.Vector3().fromArray(d.p), i = Number(d.i) || 0;
-        if (d.s === 'spear') {
-          this.fx.slashImpact(p, tmpV2.set(Number(d.d[0]) || 0, 0, Number(d.d[1]) || 1).clone(), i === 3);
-          this.sound(i === 3 ? 'slashHeavy' : 'slashHit', p, i === 3 ? 1 : 0.7, 30);
-        } else if (d.s === 'chess') {
-          this.fx.chessHit(p, tmpV2.set(Number(d.d[0]) || 0, 0, Number(d.d[1]) || 1).clone(), i === 3);
-          this.sound(i === 3 ? 'punchHeavy' : 'punchHit', p, i === 3 ? 1 : 0.7, 30);
-          if (i === 3 && (e === this.local || d.v === this.local.n)) this.app.hud.impactFrames();
-        } else {
-          this.fx.punchImpact(p, tmpV2.set(Number(d.d[0]) || 0, 0, Number(d.d[1]) || 1), d.s, i === 3);
-          this.sound(i === 3 ? 'punchHeavy' : 'punchHit', p, i === 3 ? 1 : 0.7, 30);
-        }
+        // the impact: blood out of the hit, dust, and the striker's element on top (fx/vfx2.js, fx/gore.js)
+        const hd = tmpV2.set(Number(d.d[0]) || 0, 0, Number(d.d[1]) || 1).clone();
+        const kind = d.s === 'cursed' ? 'cursed' : d.s === 'spear' ? 'spear' : d.s === 'chess' ? 'fist' : d.s === 'ink' ? 'ink' : (i === 1 || (i === 3 && Math.random() < 0.5)) ? 'fire' : 'ice';
+        this.fx.hitReal(p, hd, kind, i === 3);
+        if (d.s === 'spear') this.fx.spearCut(p, hd, i === 3);
+        if (d.s === 'spear') this.sound(i === 3 ? 'slashHeavy' : 'slashHit', p, i === 3 ? 1 : 0.7, 30);
+        else this.sound(i === 3 ? 'punchHeavy' : 'punchHit', p, i === 3 ? 1 : 0.7, 30);
+        if (GORE.on) { this.sound('flesh', p, i === 3 ? 0.9 : 0.6, 26); if (i === 3) this.sound('boneCrack', p, 0.8, 30); }
+        if (i === 3 && (e === this.local || d.v === this.local.n)) this.app.impactPulse && this.app.impactPulse(0.9);
         // hit-stop on both fighters, and the victim reels (alternating sides) or is launched
         const fin = i === 3;
         if (e.view) e.view.anim.hitStop(fin ? 0.1 : 0.055);
         const v = this.ents.get(d.v);
         if (v && v.alive && v.view && v !== e) {
+          if (GORE.on && d.s !== 'ink') v.view.blood.wound(p, fin ? 0.14 : 0.1);
           v.view.anim.play(fin ? 'launched' : 'stagger');
           v.view.anim.hitStop(fin ? 0.12 : 0.07);
-          // impact frame: the victim flat-filled in the striker's colour for a few frames
-          const sil = d.s === 'cursed' ? [0.03, 0.22, 1.0] : d.s === 'spear' ? [0.95, 0.05, 0.05] : d.s === 'chess' ? [0.02, 0.02, 0.025] : (i === 1 || (fin && Math.random() < 0.5)) ? [1.0, 0.45, 0.05] : [0.3, 0.85, 1.0];
-          this.fx.hitSilhouette(v.view, sil, fin ? 0.11 : 0.07);
+          // a heavy blow leaves the wound bleeding for a moment
+          if (fin && GORE.on) {
+            const vv = v, ink = d.s === 'ink';
+            this.fx.spurt((out) => (vv.alive && vv.view ? vv.view.rig.bones[3].getWorldPosition(out) : null), hd, 1.8, 1.1, ink);
+            if (!ink) this.fx.goreChunks(p, hd, 3, 1);
+            if (e === this.local && !ink && p.distanceTo(this.camera.position) < 5.5) { const sp = p.clone().project(this.camera); this.app.hud.bloodSplash(0.45, sp.z < 1 ? (sp.x + 1) / 2 : null, (1 - sp.y) / 2); }
+          }
           if (v === this.local) this.fx.shake(fin ? 0.35 : 0.12);
         }
         break;
@@ -396,10 +434,17 @@ export class Match {
         const p = new THREE.Vector3().fromArray(d.p), dir = new THREE.Vector3(Number(d.d[0]) || 0, 0, Number(d.d[1]) || 1);
         const nul = d.ab === 'nullHit';
         if (nul) { this.fx.nullHit(p, dir); this.sound('nullify', p, 1, 40); }
-        else { this.fx.slashImpact(p, dir, !!d.h); this.sound(d.h ? 'slashHeavy' : 'slashHit', p, 0.8, 30); }
+        else { this.fx.hitReal(p, dir, 'spear', !!d.h); this.fx.spearCut(p, dir, !!d.h); this.sound(d.h ? 'slashHeavy' : 'slashHit', p, 0.8, 30); if (GORE.on) this.sound('flesh', p, 0.8, 26); }
         if (e.view) e.view.anim.hitStop(nul ? 0.1 : 0.05);
         const v = this.ents.get(d.v);
-        if (v && v.alive && v.view && v !== e) { v.view.anim.play(nul || d.h ? 'launched' : 'stagger'); v.view.anim.hitStop(0.07); this.fx.hitSilhouette(v.view, nul ? [0.75, 0.85, 1.0] : [0.95, 0.05, 0.05], d.h ? 0.11 : 0.07); if (v === this.local) this.fx.shake(nul ? 0.4 : 0.15); }
+        if (v && v.alive && v.view && v !== e && GORE.on && !nul) {
+          v.view.blood.wound(p, d.h ? 0.15 : 0.11);
+          // the spear opens deep cuts
+          const vv = v;
+          if (d.h) { this.fx.spurt((out) => (vv.alive && vv.view ? vv.view.rig.bones[3].getWorldPosition(out) : null), dir, 2, 1.3); this.fx.goreChunks(p, dir, 4, 1.2); }
+          else if (Math.random() < 0.35) this.fx.goreChunks(p, dir, 1, 0.8);
+        }
+        if (v && v.alive && v.view && v !== e) { v.view.anim.play(nul || d.h ? 'launched' : 'stagger'); v.view.anim.hitStop(0.07); if (v === this.local) this.fx.shake(nul ? 0.4 : 0.15); }
         break;
       }
       case 'flashMark': {
@@ -523,7 +568,7 @@ export class Match {
         const o = new THREE.Vector3().fromArray(d.o), dir = new THREE.Vector3(Number(d.d[0]) || 0, 0, Number(d.d[1]) || 1);
         this.fx.severWave(o, dir, !!d.v, 40, 60, 10);
         this.sound('slashHeavy', o, 1.3, 90);
-        if (o.distanceTo(this.local.pos) < 30 && e !== this.local) { this.fx.shake(0.4); this.app.hud.dashImpact(); }
+        if (o.distanceTo(this.local.pos) < 30 && e !== this.local) { this.fx.shake(0.4); this.app.impactPulse && this.app.impactPulse(0.6); }
         break;
       }
       case 'severStart': { const o = new THREE.Vector3().fromArray(d.o); this.fx.severStart(o); this.sound('sever', o, 1, 60); e.dashFx = 1.0; break; }
@@ -537,7 +582,7 @@ export class Match {
         if (!local && e.view) { e.view.anim.play(d.fin ? 'ksD' : ['ksA', 'ksB', 'ksC'][(Number(d.i) || 0) % 3]); }
         if (e.view) e.view.anim.hitStop(d.fin ? 0.12 : 0.05);
         const v = this.ents.get(d.v);
-        if (v && v.alive && v.view) { v.view.anim.play(d.fin ? 'launched' : 'stagger'); v.view.anim.hitStop(d.fin ? 0.14 : 0.06); if (v === this.local) { this.fx.shake(d.fin ? 0.5 : 0.18); if (d.fin) this.app.hud.dashImpact(); } }
+        if (v && v.alive && v.view) { v.view.anim.play(d.fin ? 'launched' : 'stagger'); v.view.anim.hitStop(d.fin ? 0.14 : 0.06); if (v === this.local) { this.fx.shake(d.fin ? 0.5 : 0.18); if (d.fin && this.app.impactPulse) this.app.impactPulse(0.9); } }
         break;
       }
       // ---------------- Sorcerer
@@ -823,7 +868,7 @@ export class Match {
           onLayer: (i) => Audio.play('circleOn', 0.45 + i * 0.06, 0, 0.9 + i * 0.05),
           onFlash: () => {
             // anime impact frames, then the light
-            if (near()) this.app.hud.flash(0.85);
+            if (near()) this.app.hud.flash(0.85, 0.9);
             this.fx.shake(near() ? 0.9 : 0.3);
             Audio.play('novaBoom', near() ? 1.4 : 0.8);
             setTimeout(() => Audio.play('rumble', 1), 400);
@@ -1264,6 +1309,7 @@ export class Match {
             hud.hurt(prev - msg.hp, this.ents.get(msg.by));
             Audio.play('hurt', Math.min(1, 0.4 + (prev - msg.hp) / 60));
           }
+          if (msg.hp > 0) this._spellGore(e, prev - msg.hp, msg.ab, this.ents.get(msg.by));
         }
         break;
       }
@@ -1308,7 +1354,13 @@ export class Match {
         if (v) {
           v.alive = false; v.hp = 0; v.deaths = msg.vd ?? v.deaths + 1; v.burnT = 0;
           v.view.anim.play('die');
-          this.fx.deathBurst(v.pos);
+          if (GORE.on) {
+            const kd = k && k !== v ? new THREE.Vector3(v.pos.x - k.pos.x, 0, v.pos.z - k.pos.z).normalize() : new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+            this.fx.goreDeath(v.pos.clone(), kd, k && k.mage === 'inkweaver');
+            if (v.view) { v.view.blood.setAmount(1); v.view.blood.wound(v.view.rig.bones[3].getWorldPosition(new THREE.Vector3()).addScaledVector(kd, -0.2), 0.2); }
+            // a kill right in front of you sprays the lens
+            if (v !== this.local && v.pos.distanceTo(this.camera.position) < 6.5) { const sp = v.pos.clone().setY(v.pos.y + 1.2).project(this.camera); hud.bloodSplash(0.9, sp.z < 1 ? (sp.x + 1) / 2 : null, (1 - sp.y) / 2); }
+          } else this.fx.deathBurst(v.pos);
           this.sound('death', v.pos, 0.8, 30);
           v.hideAt = this.time + 2.4;
         }
@@ -1322,6 +1374,7 @@ export class Match {
         const e = this.ents.get(msg.n);
         if (!e) return;
         e.alive = true; e.hp = BAL.hp; e.burnT = 0; e.hideAt = 0;
+        if (e.view && e.view._bodyBlood) e.view._bodyBlood.clear();
         e.pos.set(msg.x, msg.y, msg.z); e.vel.set(0, 0, 0); e.yaw = msg.yaw; e.snaps.length = 0;
         if (!msg.quiet) { e.view.anim.play('respawn'); this.fx.spawnPillar(e.pos); e.spawnProt = this.time + 1.5; }
         e.view.setVisible(true);
@@ -2116,7 +2169,16 @@ export class Match {
         e.prevGrounded = e.grounded; e.prevVy = e.vel.y;
       }
       e.flash = Math.max(0, e.flash - dt * 6);
-      v.setFlash(e.flash * 0.6);
+      v.setFlash(e.flash * 0.16);   // a faint reaction, not a glow
+      if (GORE.on) {
+        // soaked in blood as the fighter gets hurt; a badly hurt fighter leaves a trail of it
+        if (e.alive) { const a = Math.max(0, (1 - e.hp / BAL.hp) * 1.2 - 0.1); if (a > 0 || v._bodyBlood) v.blood.setAmount(a); }
+        if (v._bodyBlood) v._bodyBlood.update(dt);
+        if (e.alive && e.hp < BAL.hp * 0.45 && !e.dummy) {
+          e.dripT = (e.dripT || 0) - dt * (0.6 + Math.min(1.6, Math.hypot(e.vel.x, e.vel.z) * 0.25)) * (e.hp < BAL.hp * 0.2 ? 2 : 1);
+          if (e.dripT <= 0) { e.dripT = 0.22 + Math.random() * 0.3; this.fx.bloodDrip && this.fx.bloodDrip(v.rig.bones[Math.random() < 0.5 ? 14 : 18].getWorldPosition(tmpV), e.vel); }
+        }
+      }
       if (e.burnT > 0) { e.burnT -= dt; this.fx.burn(e.pos); }
       if (e.alive && pushers.length < 8) pushers.push(e.pos);
       // idle palm flame (+ leap jets)
@@ -2187,7 +2249,7 @@ export class Match {
       case 'jump': this.view.anim.play('jumpStart'); this.sound('jump', b.pos, 0.5, 20); break;
       case 'doubleJump': this.playAnim('doubleJump', d); this.sound('doubleJump', b.pos, 0.7, 25); this.fx.doubleJumpFx(b.pos, this.local.mage); break;
       case 'land': this.view.anim.play('land', d); if (d.vy < -6) this.sound('land', b.pos, Math.min(1, -d.vy / 14), 20); break;
-      case 'dash': this.playAnim('dash', d); this.sound('dash', b.pos, 0.8, 25); me.dashFx = 0.24; this.fx.dashBurst(b.pos, b.dashDir, me.mage); this.cam.dashKick = 1; this.app.hud.dashImpact(); this.fx.shake(0.12); break;
+      case 'dash': this.playAnim('dash', d); this.sound('dash', b.pos, 0.8, 25); me.dashFx = 0.24; this.fx.dashBurst(b.pos, b.dashDir, me.mage); this.cam.dashKick = 1; this.fx.shake(0.12); break;
       case 'roll': this.playAnim('roll', d); this.sound('roll', b.pos, 0.8, 20); break;
       case 'step': this.sound(d.water > 0.1 ? 'splash' : 'step', b.pos, d.water > 0.1 ? 0.4 : 0.25, 15); break;
       default: break;

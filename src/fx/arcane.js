@@ -109,41 +109,58 @@ function groundCircle(tex, radius, x, z, color, world) {
 }
 
 // ---------------------------------------------------------------- fireball shader (nova)
+// A rolling fireball, not a glowing balloon: domain-warped noise boils up over the surface, with
+// white-hot seams, orange fire, dull embers in the folds, and soot that takes over as it cools.
+// The noise is looked up per pixel on the sphere's own directions, so the billows grow with the
+// ball and stay sharp however close you are.
+const FB_NOISE = /* glsl */`
+  float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,37.719))) * 43758.5453); }
+  float n3(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+    return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),
+               mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z); }`;
 function fireballMaterial() {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.NormalBlending, fog: false,
     uniforms: { uT: { value: 0 }, uHeat: { value: 1 } },
     vertexShader: /* glsl */`
-      uniform float uT; varying vec3 vN; varying vec3 vW; varying float vNz;
-      float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,37.719))) * 43758.5453); }
-      float n3(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-        return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),
-                   mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z); }
+      uniform float uT; varying vec3 vN; varying vec3 vW; varying vec3 vP; varying float vNz;
+      ${FB_NOISE}
       void main(){
         vec3 p = position;
-        // billowing, cauliflower-like surface: big lobes + small churning detail
-        float n = n3(normal * 2.2 + uT * 1.2) * 0.55 + n3(normal * 5.5 - uT * 2.4) * 0.3 + n3(normal * 12.0 + uT * 3.5) * 0.15;
+        // big cauliflower lobes on the silhouette, rolling upward
+        float n = n3(normal * 2.2 - vec3(0.0, uT * 1.1, 0.0)) * 0.6 + n3(normal * 5.5 - uT * 1.8) * 0.4;
         vNz = n;
-        p += normal * (n - 0.35) * 0.55;
+        p += normal * (n - 0.4) * 0.5;
+        vP = normal;
         vN = normalize(normalMatrix * normal);
         vec4 w = modelMatrix * vec4(p, 1.0); vW = w.xyz;
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */`
-      uniform float uHeat; varying vec3 vN; varying vec3 vW; varying float vNz;
+      uniform float uT; uniform float uHeat; varying vec3 vN; varying vec3 vW; varying vec3 vP; varying float vNz;
+      ${FB_NOISE}
+      float fbm(vec3 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * n3(p); p = p * 2.07 + vec3(4.1, 1.3, 7.7); a *= 0.5; } return s / 0.9375; }
+      float fbm2(vec3 p){ return n3(p) * 0.66 + n3(p * 2.1 + 3.3) * 0.34; }
       void main(){
-        float facing = abs(dot(normalize(vN), vec3(0.0, 0.0, 1.0)));
-        float core = pow(facing, 1.5);
-        vec3 hot = vec3(2.1, 0.95, 0.22), mid = vec3(1.35, 0.32, 0.05), cool = vec3(0.38, 0.05, 0.02);
-        float k = clamp(core * uHeat + vNz * 0.3, 0.0, 1.0);
-        vec3 col = mix(cool, mid, smoothstep(0.1, 0.55, k));
-        col = mix(col, hot, smoothstep(0.55, 1.0, k));
-        // a solid ball of fire (not a glow bubble): turbulent dark-red edges, orange-gold core,
-        // cooling into black-brown smoke as the heat drops
-        float smoke = smoothstep(0.75, 0.15, uHeat) * (0.6 + 0.4 * (1.0 - vNz));
-        col = mix(col, vec3(0.12, 0.08, 0.07), smoke);
-        col *= 0.45 + 0.9 * vNz; // churning bright and dark patches
-        float a = clamp(0.55 + core * 0.4, 0.0, 0.95) * clamp(uHeat * 2.0 + 0.15, 0.0, 1.0);
+        float facing = abs(normalize(vN).z);
+        // billows rolling up and over the top: the lookup drifts down the sphere as time runs
+        vec3 q = vP * 2.4 - vec3(0.0, uT * 0.5, 0.0);
+        vec2 wq = vec2(fbm2(q + vec3(1.7, 0.0, 4.2)), fbm2(q + vec3(8.3, 2.8, 0.0)));
+        float f = fbm(q * 1.6 + vec3(wq.x, wq.y, wq.x - wq.y) * 1.8);
+        // temperature: hottest where you look into the core, cooler at the limb and in the folds
+        float temp = (f - 0.5) * 1.7 + facing * 0.38 + (vNz - 0.5) * 0.3 + 0.2 + (uHeat - 1.0) * 0.65;
+        vec3 soot = vec3(0.06, 0.045, 0.04), ember = vec3(0.5, 0.07, 0.015), fire = vec3(1.45, 0.42, 0.07), hot = vec3(2.3, 1.3, 0.5);
+        vec3 col = mix(soot, ember, smoothstep(0.02, 0.28, temp));
+        col = mix(col, fire, smoothstep(0.28, 0.55, temp));
+        col = mix(col, hot, smoothstep(0.62, 0.9, temp));
+        // as it cools, grey-brown smoke rolls over it from the folds
+        col = mix(col, vec3(0.11, 0.09, 0.08), smoothstep(0.8, 0.2, uHeat) * smoothstep(0.62, 0.38, f));
+        // a ragged, thinning edge instead of a hard sphere outline, and never a wall in your face
+        float a = smoothstep(0.05, 0.5, facing + (f - 0.5) * 0.6) * 0.96;
+        // cooling, it doesn't fade like glass: it tears open from the folds and breaks up into wisps
+        float thr = mix(0.2, 0.8, clamp((0.55 - uHeat) / 0.55, 0.0, 1.0));
+        a *= smoothstep(thr - 0.06, thr + 0.06, f);
+        a *= smoothstep(1.5, 7.0, distance(vW, cameraPosition));
         gl_FragColor = vec4(col, a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -324,7 +341,7 @@ Object.assign(Fx.prototype, {
       if (ball) { scene.remove(ball); ball.geometry.dispose(); ballMat.dispose(); }
       this.scene.remove(scene);
     };
-    this.effects.push({ update: (dt) => {
+    this.effects.push({ update: (dt, cam) => {
       t += dt;
       const ch = Math.min(1, t / channel);
       // ---- channel: circles stack up and spin
@@ -405,7 +422,7 @@ Object.assign(Fx.prototype, {
         }
         this.ring(target, radius * 2.6, 0.9, new THREE.Color(4, 1.6, 0.6));
         this.ring(target, radius * 1.4, 0.6, new THREE.Color(4, 0.8, 0.4));
-        this.light(new THREE.Vector3(target.x, target.y + 8, target.z), 600, radius * 9, 1.6, 0xffb060);
+        this.light(new THREE.Vector3(target.x, target.y + 8, target.z), 420, radius * 9, 0.75, 0xffb060);
         this.scorch(target.x, target.z, radius * 0.85, 22);
         this.fireField(target, radius * 0.6, 5);
         this.shake(1.6);
@@ -417,8 +434,12 @@ Object.assign(Fx.prototype, {
       }
       if (boomed) {
         const bt = t - channel;
-        // the fireball swells, rises and cools into a mushroom
-        const s = radius * (1.05 * (1 - Math.exp(-bt * 4)) + bt * 0.14);
+        // the fireball swells, rises and cools into a mushroom. Like a real one it's far smaller than
+        // the lethal radius (the blast wave, dust and burning crater carry that), and it's held back
+        // from whoever is watching, so it reads as a fireball out there, never a flat wall in your face
+        let s = radius * (0.42 * (1 - Math.exp(-bt * 3.4)) + bt * 0.05);
+        const vc = cam || this.cam;
+        if (vc) s = Math.min(s, Math.max(radius * 0.18, (Math.hypot(vc.position.x - target.x, vc.position.z - target.z) - 4) * 0.65));
         ball.scale.set(s, s * (0.8 + bt * 0.14), s);
         ball.position.y = target.y + s * 0.25 + bt * 4.5;
         ballMat.uniforms.uT.value = t;

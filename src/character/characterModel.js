@@ -6,6 +6,7 @@ import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.j
 import { Rig, B } from './rig.js';
 import { Animator } from './animator.js';
 import { MeshoptSimplifier } from 'meshoptimizer/meshopt_simplifier.module.js';
+import { BodyBlood, bloodShader, BLOOD_EMISSIVE } from './bodyBlood.js';
 
 // Loads a rigged mage GLB once and hands out independent instances (own skeleton + animator).
 const cache = new Map();
@@ -83,17 +84,20 @@ function prepareMaterials(root) {
   });
 }
 
-// anime-style rim light: a warm fresnel edge that separates characters from the background
+// anime-style rim light: a warm fresnel edge that separates characters from the background; and
+// the blood the fighter is covered in (character/bodyBlood.js)
 function rimLight(mat) {
-  mat.onBeforeCompile = (sh) => {
+  mat.onBeforeCompile = function (sh) {
+    bloodShader(sh, this);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uRim;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        ${BLOOD_EMISSIVE}
         float rimF = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
-        totalEmissiveRadiance += uRim * rimF;`);
+        totalEmissiveRadiance += uRim * rimF * (1.0 - bM * 0.8);`);
     sh.uniforms.uRim = { value: new THREE.Color(0.55, 0.42, 0.32) };
   };
-  mat.customProgramCacheKey = () => 'mage-rim';
+  mat.customProgramCacheKey = () => 'mage-rim-blood';
 }
 
 export class MageInstance {
@@ -147,6 +151,10 @@ export class MageInstance {
     this._silOn = true;
     for (const m of this.meshes) if (!m.userData.outline) { m.userData._mat = m.material; m.material = this._silMat; }
   }
+
+  // blood on the body (wounds where hits land, soaking in as the fighter gets hurt); created on
+  // first use, after uniqueMaterials() gave this instance its own materials
+  get blood() { return this._bodyBlood || (this._bodyBlood = new BodyBlood(this)); }
 
   setVisible(v) { this.root.visible = v; }
   // show / hide a hand-held weapon (the Kine Slayer's spear while it is thrown)

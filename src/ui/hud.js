@@ -3,6 +3,8 @@ import { $, el, show } from './dom.js';
 import { ABILITY_ICON, ICONS } from './icons.js';
 import { ULT_COST, MOVE } from '../config.js';
 import { BAL } from '../game/balance.js';
+import { ScreenBlood } from './screenBlood.js';
+import { GORE } from '../fx/gore.js';
 
 // In-match HUD: health, ability bar with cooldown sweeps, timer/score, kill feed, name tags,
 // damage numbers, hit markers, damage direction, death/scoreboard/end screens.
@@ -19,6 +21,7 @@ export class Hud {
     this.tags = new Map();
     this.nums = [];
     this.sbOpen = false;
+    this.screenBlood = new ScreenBlood(this.root);
     app.input.on('scoreboard', (on) => { this.sbOpen = on && !!this.board; if (this.match && this.sbOpen) this.renderBoard(); show('scoreboard', this.sbOpen && !!this.match && !this.match.ended); });
   }
 
@@ -143,6 +146,8 @@ export class Hud {
     this._nums(dt, m);
     if (this.sbOpen) { this._sbT = (this._sbT || 0) - dt; if (this._sbT <= 0) { this._sbT = 0.5; this.renderBoard(); } }
     // fade hurt overlay
+    this.screenBlood.on = GORE.on;
+    this.screenBlood.update(dt);
     this.hurtV = Math.max(0, (this.hurtV || 0) - dt * 1.6);
     this.set('hv', Math.round(this.hurtV * 50), (v) => { $('hurtVig').style.opacity = v / 50; });
     this.hurtD = Math.max(0, (this.hurtD || 0) - dt * 1.4);
@@ -156,6 +161,10 @@ export class Hud {
 
   _tags(m) {
     const cam = m.camera, W = this.app.width, H = this.app.height;
+    const shown = this._shownTags || (this._shownTags = []);
+    const arrows = this._shownArrows || (this._shownArrows = []);
+    shown.length = 0;
+    arrows.length = 0;
     for (const e of m.ents.values()) {
       if (e === m.local) continue;
       let t = this.tags.get(e.n);
@@ -186,15 +195,18 @@ export class Hud {
         }
         if (vis) {
           // transform-only updates stay on the compositor (no layout per frame)
-          t.style.transform = `translate3d(${(((proj.x + 1) / 2) * W).toFixed(1)}px, ${(((1 - proj.y) / 2) * H).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          t._x = ((proj.x + 1) / 2) * W; t._y = ((1 - proj.y) / 2) * H; t._d = d;
+          t.style.transform = `translate3d(${t._x.toFixed(1)}px, ${t._y.toFixed(1)}px, 0) translate(-50%, -100%)`;
           const hp = Math.round(e.hp);
           if (t._hp !== hp) { t._hp = hp; t._fill.style.width = `${(hp / BAL.hp) * 100}%`; }
+          shown.push(t);
         }
       }
-      if (t._vis !== vis) { t._vis = vis; t.style.display = vis ? '' : 'none'; }
-      // off-screen enemy indicator: a red arrow on the screen edge pointing at them (+ distance)
+      if (!vis && t._vis !== false) { t._vis = false; t.style.display = 'none'; }
+      // off-screen enemy indicator: a red arrow on the screen edge pointing at them (+ distance).
+      // Not while their name tag is up: right at the screen edge the two would sit on each other.
       let off = false;
-      if (e.alive && e.view.root.visible && m.local.alive) {
+      if (!vis && e.alive && e.view.root.visible && m.local.alive) {
         cv.set(e.pos.x, e.pos.y + 1.2, e.pos.z);
         const d = cv.distanceTo(cam.position);
         cv.applyMatrix4(cam.matrixWorldInverse); // camera space: x right, y up, -z forward
@@ -210,9 +222,34 @@ export class Hud {
           t._arrow.firstChild.style.transform = `rotate(${a.toFixed(3)}rad)`;
           const dm = Math.round(d);
           if (t._dm !== dm) { t._dm = dm; t._ad.textContent = `${dm}m`; }
+          t._ax = x; t._ay = y; t._adist = d;
+          arrows.push(t);
         }
       }
-      if (t._arrow && t._off !== off) { t._off = off; t._arrow.style.display = off ? 'block' : 'none'; }
+      if (!off && t._arrow && t._off !== false) { t._off = false; t._arrow.style.display = 'none'; }
+    }
+    // several fighters off the same edge would stack their arrows and distances into one smear:
+    // only the nearest one in each spot shows
+    arrows.sort((a, b) => a._adist - b._adist);
+    const placedA = this._placedArrows || (this._placedArrows = []);
+    placedA.length = 0;
+    for (const t of arrows) {
+      let ok = true;
+      for (const q of placedA) if (Math.abs(q._ax - t._ax) < 44 && Math.abs(q._ay - t._ay) < 40) { ok = false; break; }
+      if (ok) placedA.push(t);
+      if (t._off !== ok) { t._off = ok; t._arrow.style.display = ok ? 'block' : 'none'; }
+    }
+    // tags that would overlap a nearer one are hidden, so a row of fighters (or the practice range's
+    // dummies) never piles up into one unreadable smear of names
+    shown.sort((a, b) => a._d - b._d);
+    const placed = this._placedTags || (this._placedTags = []);
+    placed.length = 0;
+    for (const t of shown) {
+      const w = Math.max(70, t._tw || (t._tw = 8.5 * t.querySelector('b').textContent.length + 12)) * 0.5;
+      let ok = true;
+      for (const q of placed) if (Math.abs(q._x - t._x) < w + q._hw && Math.abs(q._y - t._y) < 22) { ok = false; break; }
+      if (ok) { t._hw = w; placed.push(t); }
+      if (t._vis !== ok) { t._vis = ok; t.style.display = ok ? '' : 'none'; }
     }
   }
 
@@ -245,8 +282,18 @@ export class Hud {
 
   hurt(amount, from) {
     this.hurtV = Math.min(1, (this.hurtV || 0) + amount / 50);
-    if (from && from !== this.match.local) { this.hurtFrom = from.pos.clone(); this.hurtD = 1; }
+    let side = null;
+    const me = this.match && this.match.local;
+    if (from && from !== me) {
+      this.hurtFrom = from.pos.clone(); this.hurtD = 1;
+      if (me && this.match.cam) side = Math.atan2(from.pos.x - me.pos.x, from.pos.z - me.pos.z) - this.match.cam.yaw + Math.PI / 2;
+    }
+    // blood on the lens: a little from every real hit, a lot from a heavy one
+    if (amount >= 6) this.screenBlood.hit(amount, side);
   }
+  // blood sprayed at the camera (a kill / brutal hit right in front of you)
+  // sx, sy: the wound's position on screen (0..1, y down), so the blood lands on its side
+  bloodSplash(power, sx, sy) { this.screenBlood.splash(power, sx, sy); }
 
   denied(id) { const a = this.ab[id]; if (!a) return; a.d.classList.remove('deny'); void a.d.offsetWidth; a.d.classList.add('deny'); }
   flashUlt() {
@@ -289,7 +336,7 @@ export class Hud {
     else t.innerHTML = `${livesLeft > 0 ? `<span class="ds-lives">${'♥'.repeat(livesLeft)}</span> ${livesLeft} ${livesLeft === 1 ? 'LIFE' : 'LIVES'} LEFT · ` : ''}RESPAWN IN <b id="dsTimer">${Math.ceil(rt || 3)}</b>`;
     show('deathScreen', true);
   }
-  respawned() { show('deathScreen', false); this.deathAt = 0; }
+  respawned() { show('deathScreen', false); this.deathAt = 0; this.screenBlood.clear(); }
 
   // matchmaking lobby bar (shown while the queue is still filling); q = null hides it
   queueState(q) {
@@ -464,12 +511,12 @@ export class Hud {
   cineEnd() { if (this.cineEl) this.cineEl.className = ''; document.body.classList.remove('cine-on'); this.cineGrade(''); this.cineGlyph(0); this.cineMono(''); this.cineStep(''); }
 
   // full-screen white flash (nova); 0..1
-  flash(k) {
+  flash(k, dur = 1.6) {
     const f = $('flash');
     if (!f || k <= 0) return;
     f.style.transition = 'none'; f.style.opacity = String(k);
     void f.offsetWidth;
-    f.style.transition = 'opacity 1.6s ease-out'; f.style.opacity = '0';
+    f.style.transition = `opacity ${dur}s ease-out`; f.style.opacity = '0';
   }
 
   meteorWarning(c) {

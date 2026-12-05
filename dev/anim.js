@@ -48,6 +48,24 @@ function sim(inst) {
   if (st === 'fidget') a.castA = { def: { clip: a.rig.hasProp ? C.FIDGET_M : C.FIDGET_P, in: 0.3, out: 0.4, fidget: true }, t: 0, w: 0 };
   if (st === 'respawn') a.play('respawn');
   if (st === 'djump') { s.grounded = false; s.vel.set(0, 6, 3); for (let k = 0; k < 10; k++) a.update(dtt, s); a.play('doubleJump', { dir: 0 }); }
+  // real jumps: run up (jump) or stand (sjump), take off at the game's jump speed and gravity, land;
+  // t = time since take-off; &pre=frames of run-up before it (picks the take-off foot), &jy=1 keeps the height
+  if (st === 'jump' || st === 'sjump' || st === 'bjump') {
+    s.vel.set(0, 0, st === 'jump' ? spd : st === 'bjump' ? -spd * 0.8 : 0);
+    for (let k = 0; k < +(q.get('pre') || 30); k++) a.update(dtt, s);
+    s.grounded = false; s.vel.y = 8.4; a.play('jumpStart');
+    let y = 0;
+    const dj = q.get('dj') ? Math.round(+q.get('dj') / dtt) : -1; // &dj=seconds: double jump then
+    for (let k = 0, n = Math.round(t / dtt); k < n; k++) {
+      if (k === dj && !s.grounded) { s.vel.y = 8.4 * 0.95; a.play('doubleJump', { dir: 0 }); }
+      if (!s.grounded) { s.vel.y -= 24 * dtt; y += s.vel.y * dtt; if (y <= 0) { y = 0; a.play('land', { vy: s.vel.y }); s.vel.y = 0; s.grounded = true; } }
+      a.update(dtt, s);
+      m.root.position.y = y; s.pos.copy(m.root.position); m.root.rotation.y = a.yawOffset; m.root.updateMatrixWorld(true); m.stepCape(dtt);
+    }
+    if (!q.get('jy')) m.root.position.y = 0;
+    m.root.updateMatrixWorld(true);
+    return;
+  }
   if (['kick', 'stomp', 'adolla', 'skate', 'uppercut', 'zeroburn', 'ray', 'freeze'].includes(st)) a.play(st);
   if (['lance', 'freezeCast', 'jabR', 'jabL'].includes(st)) a.play('cast', { anim: st });
   if (['gBlue', 'gRed', 'boltL', 'ksThrow', 'ksCatch', 'mnCmd', 'mnRaise'].includes(st)) a.play('cast', { anim: st });
