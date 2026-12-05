@@ -175,11 +175,12 @@ after('iceSurge', function (o, c, radius, hold) {
 });
 // Heatwave: fire crescents fanning out across the cone, a star at his foot, burning shards in the cone
 after('heatWave', function (o, ux, uz, len, half) {
-  // (tilted up toward the camera: lying flat they would be seen edge-on from behind him)
-  const base = Math.atan2(uz, ux), c = V(o.x, o.y + 1.0, o.z);
+  // (tilted a little toward the camera so they don't read edge-on from behind him; only a little,
+  // since the tilt pivots on his position and lifts the far side of a 10 m arc into the sky)
+  const base = Math.atan2(uz, ux), c = V(o.x, o.y + 0.5, o.z);
   for (let i = 0; i < 3; i++) {
     const r = len * (0.32 + i * 0.27);
-    this.crescent({ c, e1: V(1, 0, 0), e2: V(0, 0, 1), r, w: r * 0.2, ang: half * 2.1, rot: base - half * 1.05, pal: 'fire', sweep: 0.09, life: 0.45, tail: 0.55, thin: i === 2 ? 0.6 : 0, face: 0.45, delay: i * 0.07 });
+    this.crescent({ c, e1: V(1, 0, 0), e2: V(0, 0, 1), r, w: r * 0.2, ang: half * 2.1, rot: base - half * 1.05, pal: 'fire', sweep: 0.09, life: 0.45, tail: 0.55, thin: i === 2 ? 0.6 : 0, face: 0.18, delay: i * 0.07 });
   }
   this.starFlash(V(o.x + ux * 1.4, o.y + 1.0, o.z + uz * 1.4), 2.2, 'fire', { life: 0.3, rays: 0.6 });
   this.spikes(V(o.x, o.y, o.z), { n: 12, r0: 2, r1: len * 0.9, dir: V(ux, 0, uz), cone: half * 2, len: [0.6, 1.5], pal: 'fire', life: 0.6, wave: 0.18, delay: 0.06 });
