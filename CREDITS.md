@@ -14,8 +14,16 @@ a fan model of Megumin from *KonoSuba*). Changes: the model was baked to Y-up me
 and cape bones), the staff was shortened by 25% and the windblown cape folded in. The character is someone else's
 intellectual property and the model's license is unknown, so don't use it commercially without permission.
 
+## Motion capture
+The running stride and the jumps (`src/character/mocap/*.json`) are derived from the CMU Graphics Lab
+Motion Capture Database: trials 09_02 (run), 49_05 (run and leap) and 16_03 (high jump).
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding
+from NSF EIA-0196217. `tools/anim/cmu_mocap.py` retargets the captures onto the game rig; only the derived
+joint rotations ship with the game (the raw ASF/AMC files are not redistributed).
+
 ## Everything else
-The terrain, vegetation, ruins, sky, water, VFX, animations and all audio are generated procedurally in code.
+The terrain, vegetation, ruins, sky, water, VFX, the other animations and all audio are generated
+procedurally in code.
 
 ## Shoto model
 `public/models/shoto.glb` is auto-rigged by `tools/characters/rig_shoto.py` from a user-supplied model
