@@ -34,8 +34,11 @@ export const CPAL = {
   gold: { hot: [2.74, 2.3, 1.51], body: [1.5, 0.75, 0.08], deep: [0.04, 0.02, 0.0], glow: [0.85, 0.42, 0.04], spark: [3.4, 2.6, 1.2] },
   // Inkweaver: a black brush stroke with a gold-white edge
   ink: { hot: [2.45, 2.09, 1.44], body: [0.04, 0.035, 0.03], deep: [0.0, 0.0, 0.0], glow: [0.8, 0.55, 0.18], spark: [3.0, 2.4, 1.2], shade: 0.92 },
-  // Manipulator: pure monochrome
+  // Manipulator: pure monochrome (white pieces), and obsidian black (black pieces)
   mono: { hot: [2.45, 2.45, 2.52], body: [0.8, 0.8, 0.85], deep: [0.0, 0.0, 0.0], glow: [0.5, 0.5, 0.55], spark: [2.8, 2.8, 2.9] },
+  onyx: { hot: [0.9, 0.9, 0.95], body: [0.035, 0.035, 0.04], deep: [0.0, 0.0, 0.0], glow: [0.12, 0.12, 0.14], spark: [2.0, 2.0, 2.1], shade: 0.9 },
+  // earth and rock heaved up by a blast, still hot where it tore out of the ground
+  rock: { hot: [1.5, 0.5, 0.1], body: [0.13, 0.1, 0.08], deep: [0.01, 0.008, 0.006], glow: [0.45, 0.14, 0.03], spark: [3.0, 1.5, 0.45], shade: 0.85 },
 };
 export const palOf = (p) => (typeof p === 'string' ? CPAL[p] : p) || CPAL.azure;
 

@@ -74,8 +74,8 @@ function planetMaterial(dark, mid, bright) {
         float ndv = abs(dot(normalize(vN), normalize(vV)));
         // dense and glowing like a small star: white-hot toward the middle, filaments churning over a
         // saturated body, darker toward the limb, with a thin bright edge; never see-through
-        vec3 col = mix(uMid * 0.5, uMid, fil);
-        col = mix(col, uBright, clamp(hot * 0.75 + pow(ndv, 4.0) * 0.55, 0.0, 1.0));
+        vec3 col = mix(uMid * 0.3, uMid * 1.15, fil);
+        col = mix(col, uBright, clamp(hot * 0.9 + pow(ndv, 4.0) * 0.4, 0.0, 1.0));
         col *= 0.5 + 0.8 * ndv;
         col += grain * uMid;
         col += uBright * pow(1.0 - ndv, 6.0) * 0.9;

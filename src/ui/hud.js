@@ -495,12 +495,12 @@ export class Hud {
   cineEnd() { if (this.cineEl) this.cineEl.className = ''; document.body.classList.remove('cine-on'); this.cineGrade(''); this.cineGlyph(0); this.cineMono(''); this.cineStep(''); }
 
   // full-screen white flash (nova); 0..1
-  flash(k) {
+  flash(k, dur = 1.6) {
     const f = $('flash');
     if (!f || k <= 0) return;
     f.style.transition = 'none'; f.style.opacity = String(k);
     void f.offsetWidth;
-    f.style.transition = 'opacity 1.6s ease-out'; f.style.opacity = '0';
+    f.style.transition = `opacity ${dur}s ease-out`; f.style.opacity = '0';
   }
 
   meteorWarning(c) {

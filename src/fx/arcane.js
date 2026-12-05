@@ -405,7 +405,7 @@ Object.assign(Fx.prototype, {
         }
         this.ring(target, radius * 2.6, 0.9, new THREE.Color(4, 1.6, 0.6));
         this.ring(target, radius * 1.4, 0.6, new THREE.Color(4, 0.8, 0.4));
-        this.light(new THREE.Vector3(target.x, target.y + 8, target.z), 600, radius * 9, 1.6, 0xffb060);
+        this.light(new THREE.Vector3(target.x, target.y + 8, target.z), 420, radius * 9, 0.75, 0xffb060);
         this.scorch(target.x, target.z, radius * 0.85, 22);
         this.fireField(target, radius * 0.6, 5);
         this.shake(1.6);

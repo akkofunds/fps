@@ -868,7 +868,7 @@ export class Match {
           onLayer: (i) => Audio.play('circleOn', 0.45 + i * 0.06, 0, 0.9 + i * 0.05),
           onFlash: () => {
             // anime impact frames, then the light
-            if (near()) this.app.hud.flash(0.85);
+            if (near()) this.app.hud.flash(0.85, 0.9);
             this.fx.shake(near() ? 0.9 : 0.3);
             Audio.play('novaBoom', near() ? 1.4 : 0.8);
             setTimeout(() => Audio.play('rumble', 1), 400);
