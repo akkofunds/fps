@@ -161,6 +161,8 @@ export class Hud {
 
   _tags(m) {
     const cam = m.camera, W = this.app.width, H = this.app.height;
+    const shown = this._shownTags || (this._shownTags = []);
+    shown.length = 0;
     for (const e of m.ents.values()) {
       if (e === m.local) continue;
       let t = this.tags.get(e.n);
@@ -191,12 +193,14 @@ export class Hud {
         }
         if (vis) {
           // transform-only updates stay on the compositor (no layout per frame)
-          t.style.transform = `translate3d(${(((proj.x + 1) / 2) * W).toFixed(1)}px, ${(((1 - proj.y) / 2) * H).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          t._x = ((proj.x + 1) / 2) * W; t._y = ((1 - proj.y) / 2) * H; t._d = d;
+          t.style.transform = `translate3d(${t._x.toFixed(1)}px, ${t._y.toFixed(1)}px, 0) translate(-50%, -100%)`;
           const hp = Math.round(e.hp);
           if (t._hp !== hp) { t._hp = hp; t._fill.style.width = `${(hp / BAL.hp) * 100}%`; }
+          shown.push(t);
         }
       }
-      if (t._vis !== vis) { t._vis = vis; t.style.display = vis ? '' : 'none'; }
+      if (!vis && t._vis !== false) { t._vis = false; t.style.display = 'none'; }
       // off-screen enemy indicator: a red arrow on the screen edge pointing at them (+ distance)
       let off = false;
       if (e.alive && e.view.root.visible && m.local.alive) {
@@ -218,6 +222,18 @@ export class Hud {
         }
       }
       if (t._arrow && t._off !== off) { t._off = off; t._arrow.style.display = off ? 'block' : 'none'; }
+    }
+    // tags that would overlap a nearer one are hidden, so a row of fighters (or the practice range's
+    // dummies) never piles up into one unreadable smear of names
+    shown.sort((a, b) => a._d - b._d);
+    const placed = this._placedTags || (this._placedTags = []);
+    placed.length = 0;
+    for (const t of shown) {
+      const w = Math.max(70, t._tw || (t._tw = 8.5 * t.querySelector('b').textContent.length + 12)) * 0.5;
+      let ok = true;
+      for (const q of placed) if (Math.abs(q._x - t._x) < w + q._hw && Math.abs(q._y - t._y) < 22) { ok = false; break; }
+      if (ok) { t._hw = w; placed.push(t); }
+      if (t._vis !== ok) { t._vis = ok; t.style.display = ok ? '' : 'none'; }
     }
   }
 
@@ -260,7 +276,8 @@ export class Hud {
     if (amount >= 6) this.screenBlood.hit(amount, side);
   }
   // blood sprayed at the camera (a kill / brutal hit right in front of you)
-  bloodSplash(power) { this.screenBlood.splash(power); }
+  // sx, sy: the wound's position on screen (0..1, y down), so the blood lands on its side
+  bloodSplash(power, sx, sy) { this.screenBlood.splash(power, sx, sy); }
 
   denied(id) { const a = this.ab[id]; if (!a) return; a.d.classList.remove('deny'); void a.d.offsetWidth; a.d.classList.add('deny'); }
   flashUlt() {

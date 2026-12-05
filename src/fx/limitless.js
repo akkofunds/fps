@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Fx } from './fire.js';
 import { GLOSS } from './glossy.js';
+import { groundH } from '../world/terrain.js';
 
 // The Sorcerer's Limitless VFX: cursed-energy flicks, Lapse: Blue (a point of attraction that drags
 // particles, dust and light into itself, then collapses), Reversal: Red (repulsion condensing at the
@@ -42,8 +43,8 @@ function orbMaterial(inner, rim, opts = {}) {
 const SPHERE = new THREE.SphereGeometry(1, 32, 24);
 const PLANET = new THREE.SphereGeometry(1, 64, 40);
 
-// Hollow Purple's Red and Blue as the anime draws them: huge planet-like spheres, banded with
-// streaks of dark and bright colour that drift sideways, grainy, a soft lit rim and a dark limb
+// Hollow Purple's Red and Blue: huge spheres of dense, churning energy, lit like small stars: a white-hot
+// middle, domain-warped filaments and seams flowing over a saturated body, a darker limb, a thin bright edge
 function planetMaterial(dark, mid, bright) {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
@@ -58,24 +59,27 @@ function planetMaterial(dark, mid, bright) {
         return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),
                    mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }
       float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n3(p); p *= 2.03; a *= 0.5; } return s; }
+      float fbm3(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++) { s += a * n3(p); p *= 2.03; a *= 0.5; } return s; }
       void main(){
         vec3 p = normalize(vP);
-        // rotate the surface slowly round the vertical axis
-        float c = cos(uT * 0.35), s = sin(uT * 0.35);
+        // turn the surface slowly round the vertical axis
+        float c = cos(uT * 0.45), s = sin(uT * 0.45);
         vec3 q = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
-        // horizontal bands: stretched noise, warped, so it reads as storm belts
-        float warp = fbm(q * 2.2 + uSeed);
-        float band = fbm(vec3(q.x * 1.3, q.y * 7.0 + warp * 1.6, q.z * 1.3) + uSeed + vec3(uT * 0.25, 0.0, 0.0));
-        float streak = smoothstep(0.55, 0.78, band);
-        float grain = h(floor(vP * 180.0) + floor(uT * 12.0)) * 0.18;
-        vec3 col = mix(uDark, uMid, smoothstep(0.25, 0.6, band));
-        col = mix(col, uBright, streak);
-        col += grain * uMid;
+        // churning plasma, not belts: domain-warped noise, its layers flowing against each other
+        vec2 w = vec2(fbm3(q * 2.3 + uSeed + uT * 0.32), fbm3(q * 2.3 + uSeed + 7.1 - uT * 0.27));
+        float f = fbm(q * 3.1 + vec3(w.x, w.y, w.x - w.y) * 2.4 + vec3(0.0, uT * 0.45, 0.0));
+        float fil = smoothstep(0.5, 0.74, f);               // glowing filaments
+        float hot = smoothstep(0.68, 0.86, f);              // white-hot seams
+        float grain = h(floor(vP * 160.0) + floor(uT * 14.0)) * 0.1;
         float ndv = abs(dot(normalize(vN), normalize(vV)));
-        float limb = smoothstep(0.0, 0.35, ndv);           // dark edge of the sphere
-        float rim = pow(1.0 - ndv, 3.0);                    // thin bright halo just outside it
-        col = col * (0.35 + 0.65 * limb) + uMid * rim * 1.4;
-        float a = (0.9 * smoothstep(0.0, 0.12, ndv) + rim * 0.6) * uA;
+        // dense and glowing like a small star: white-hot toward the middle, filaments churning over a
+        // saturated body, darker toward the limb, with a thin bright edge; never see-through
+        vec3 col = mix(uMid * 0.5, uMid, fil);
+        col = mix(col, uBright, clamp(hot * 0.75 + pow(ndv, 4.0) * 0.55, 0.0, 1.0));
+        col *= 0.5 + 0.8 * ndv;
+        col += grain * uMid;
+        col += uBright * pow(1.0 - ndv, 6.0) * 0.9;
+        float a = (0.97 * smoothstep(0.0, 0.22, ndv) + pow(1.0 - ndv, 6.0) * 0.5) * uA;
         gl_FragColor = vec4(col, a);
       }`,
   });
@@ -268,17 +272,15 @@ Object.assign(Fx.prototype, {
     this.vortex(p, { size: Math.max(0.9, radius * 0.35), pal: GLOSS.crimson, dur: 0.55, ribbons: 9 });
     this.liquidSlash(p.clone(), new THREE.Vector3(R() - 0.5, 0, R() - 0.5), radius * 0.55, GLOSS.crimson, 0.3);
     this.starBurst(p, 4, 0.55, GLOSS.crimson, radius * 0.5);
-    // a white-hot core and a red shell of force slamming outward: everything is thrown away
-    const shell = new THREE.Mesh(SPHERE, orbMaterial([0.6, 0.0, 0.0], [4.0, 0.6, 0.4], { additive: true, swirl: 2 }));
-    shell.position.copy(p); this.scene.add(shell);
-    let t = 0;
-    this.effects.push({ update: (dt) => {
-      t += dt; const k = Math.min(1, t / 0.4);
-      shell.scale.setScalar(0.3 + (1 - (1 - k) * (1 - k)) * radius * 1.8);
-      shell.material.uniforms.uA.value = (1 - k) * 0.8; shell.material.uniforms.uT.value = t;
-      if (k >= 1) { this.scene.remove(shell); shell.material.dispose(); return false; }
-      return true;
-    } });
+    // the force itself is unseen, no glowing dome: the air buckles in a ring racing outward, and near
+    // the ground the blast wave tears up a ring of dust, turf and rock and throws it away
+    const gy = groundH(p.x, p.z);
+    if (p.y - gy < radius * 1.3) {
+      this.shockwave(p, radius * 1.8, 0.75);
+      const g = new THREE.Vector3(p.x, gy + 0.15, p.z);
+      if (this._groundDust) this._groundDust(g, radius * 0.75, 0.6, 'dirt');
+      this.rockChunks(g, 7, Math.max(0.7, radius * 0.3));
+    } else if (this.ripple) this.ripple(p, radius * 1.4, 1.0);
     this.fire.emit(p.x, p.y, p.z, 0, 0, 0, 0.16, radius * 1.0, radius * 2.4, HOTW, RED, 0, 0);
     this.fire.emit(p.x, p.y, p.z, 0, 0, 0, 0.35, radius * 0.7, radius * 1.6, RED, DRED, 0, 0);
     for (let i = 0; i < 100; i++) {
@@ -300,7 +302,7 @@ Object.assign(Fx.prototype, {
   // getL / getR: where Blue / Red meet his hands in front, getMid: where they mix,
   // getBL / getBR: behind his left / right shoulder, where they first appear (as in the anime)
   purpleCharge(getL, getR, getMid, dur, start = 0, bigR = 1.3, getBL = getL, getBR = getR) {
-    // two planets: deep, banded, grainy, with a lit rim (red drawn with normal blending so it stays red)
+    // two dense spheres of churning energy, glowing like small stars (red drawn with normal blending so it stays red)
     const mk = (dark, mid, bright, rc) => {
       const g = new THREE.Group(); this.scene.add(g);
       const m = new THREE.Mesh(PLANET, planetMaterial(dark, mid, bright));

@@ -1,7 +1,8 @@
 // Blood on the lens: when you get hurt (or a kill happens right in front of you), blood spatters
 // over the screen, runs down it in streams and slowly fades. Splats are painted once into their own
-// small canvases (a ragged pool, a spray of droplets and streaks thrown one way, a darker core and a
-// wet glint); the runs are drawn live as they creep down.
+// small canvases (a lumpy pool with a scalloped rim, a crown of tapered spines throwing satellite
+// drops, a fine mist fanned the way the blood flew, wet glints, a touch of lens blur); the runs are
+// drawn live as they creep down.
 
 const R = Math.random;
 
@@ -9,66 +10,83 @@ function paintSplat(size, power, dirA) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d');
-  const cx = size / 2, cy = size / 2, Rr = size * (0.09 + 0.03 * power);
-  const dot = (x, y, r) => { g.moveTo(x + r, y); g.arc(x, y, r, 0, 6.283); };
+  const cx = size / 2, cy = size / 2, Rr = size * (0.075 + 0.025 * power);
+  const lim = size * 0.47;
+  const fillDot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill(); };
+  const fillEll = (x, y, rx, ry, a) => { g.beginPath(); g.ellipse(x, y, rx, ry, a, 0, 6.283); g.fill(); };
   g.fillStyle = '#000';
-  g.beginPath();
-  // a ragged core: a few lumps, not a disc
-  const lumps = 4 + ((R() * 4) | 0);
+  // the pool: many overlapping lumps, pulled a little along the throw
+  const sx = Math.cos(dirA) * Rr * 0.25, sy = Math.sin(dirA) * Rr * 0.25;
+  const lumps = 9 + ((R() * 6) | 0);
   for (let i = 0; i < lumps; i++) {
-    const a = R() * 6.283, d = R() * Rr * 0.6;
-    dot(cx + Math.cos(a) * d, cy + Math.sin(a) * d, Rr * (0.25 + R() * 0.4));
+    const a = R() * 6.283, d = Math.sqrt(R()) * Rr * 0.55, k = R();
+    fillDot(cx + Math.cos(a) * d + sx * k, cy + Math.sin(a) * d + sy * k, Rr * (0.3 + R() * 0.35));
   }
-  // splash arms: runs of shrinking blobs thrown out of the core, mostly along dirA, each ending in a drop
-  const arms = 5 + ((R() * 6) | 0);
-  for (let i = 0; i < arms; i++) {
-    const a0 = R() < 0.65 ? dirA + (R() - 0.5) * 1.6 : R() * 6.283;
-    const len = Rr * (0.9 + R() * 2.2) * (0.7 + power * 0.3);
-    const w0 = Rr * (0.12 + R() * 0.16);
-    const steps = Math.max(8, Math.ceil(len / (w0 * 0.35)));   // overlapping: a continuous arm, not beads
-    let a = a0, x = cx, y = cy;
-    for (let k = 0; k < steps; k++) {
-      const u = k / steps;
-      a += (R() - 0.5) * 0.12;
-      x += Math.cos(a) * len / steps; y += Math.sin(a) * len / steps;
-      if (Math.hypot(x - cx, y - cy) > size * 0.47) break;
-      dot(x, y, Math.max(0.8, w0 * (1 - u * 0.75)));
-    }
-    if (Math.hypot(x - cx, y - cy) < size * 0.45) dot(x + Math.cos(a) * w0, y + Math.sin(a) * w0, w0 * 0.9);
+  // a scalloped rim: small bulges round the edge so it never reads as a disc
+  const sc = 10 + ((R() * 8) | 0);
+  for (let i = 0; i < sc; i++) {
+    const a = R() * 6.283, d = Rr * (0.62 + R() * 0.3);
+    fillDot(cx + Math.cos(a) * d, cy + Math.sin(a) * d, Rr * (0.08 + R() * 0.12));
   }
-  g.fill();
-  // spray: fine droplets and streaks fanning out the way the blood flew
-  const n = 40 + ((power * 50) | 0);
-  for (let i = 0; i < n; i++) {
-    const a = dirA + (R() - 0.5) * (R() < 0.75 ? 1.5 : 6.2);
-    const d = Rr * (1 + Math.pow(R(), 0.6) * 3.6);
-    if (d > size * 0.47) continue;
-    const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
-    const r = Math.max(0.7, Rr * 0.1 * (0.25 + R()) * (1.2 - d / (size * 0.5)));
+  // the crown: straight tapered spines out of the rim, long downstream and stubby upstream;
+  // most throw a satellite drop just past the tip
+  const spines = 16 + ((R() * 14) | 0);
+  for (let i = 0; i < spines; i++) {
+    const a = R() < 0.6 ? dirA + (R() - 0.5) * 2.2 : R() * 6.283;
+    const down = 0.5 + 0.5 * Math.cos(a - dirA);
+    const r0 = Rr * (0.55 + R() * 0.25);
+    const len = Rr * (0.15 + R() * 0.45 + down * down * R() * 1.9) * (0.8 + power * 0.25);
+    const w = Rr * (0.05 + R() * 0.09);
+    const ux = Math.cos(a), uy = Math.sin(a), px = -uy, py = ux;
+    const bx = cx + ux * r0, by = cy + uy * r0, tx = cx + ux * (r0 + len), ty = cy + uy * (r0 + len);
+    if (Math.hypot(tx - cx, ty - cy) > lim) continue;
     g.beginPath();
-    if (R() < 0.3) g.ellipse(x, y, r * (2.5 + R() * 5), r * 0.5, a, 0, 6.283);
-    else g.arc(x, y, r, 0, 6.283);
-    g.fill();
+    g.moveTo(bx + px * w, by + py * w);
+    g.quadraticCurveTo(bx + ux * len * 0.55 + px * w * 0.35, by + uy * len * 0.55 + py * w * 0.35, tx, ty);
+    g.quadraticCurveTo(bx + ux * len * 0.55 - px * w * 0.35, by + uy * len * 0.55 - py * w * 0.35, bx - px * w, by - py * w);
+    g.closePath(); g.fill();
+    if (R() < 0.6) {
+      const dd = r0 + len + w * (1.2 + R() * 2.5), rr = w * (0.5 + R() * 0.7);
+      if (dd + rr < lim) fillEll(cx + ux * dd, cy + uy * dd, rr * (1 + down * 0.8), rr, a);
+    }
   }
-  // colour: near black where it is thick, deep red where it thins; slightly see-through
+  // the mist: fine droplets fanned along the throw, sizes on a power law, the farther ones stretched
+  const n = 70 + ((power * 110) | 0);
+  for (let i = 0; i < n; i++) {
+    const a = dirA + (R() - 0.5) * (R() < 0.72 ? 1.7 : 6.2);
+    const d = Rr * (0.9 + Math.pow(R(), 0.75) * 3.8);
+    const r = Rr * (0.015 + Math.pow(R(), 3) * 0.13) * (1.15 - 0.45 * d / (Rr * 4.7));
+    if (d + r * 3 > lim) continue;
+    const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+    const st = 1 + Math.max(0, d / Rr - 1.4) * 0.45 * R();
+    fillEll(x, y, Math.max(0.6, r * st), Math.max(0.6, r), a);
+  }
+  // colour: near black where thick, a backlit crimson where it thins
   g.globalCompositeOperation = 'source-in';
   const grad = g.createRadialGradient(cx, cy, 0, cx, cy, size * 0.5);
-  grad.addColorStop(0, 'rgba(32,0,1,0.95)');
-  grad.addColorStop(0.25, 'rgba(58,1,3,0.92)');
-  grad.addColorStop(0.6, 'rgba(92,4,6,0.86)');
-  grad.addColorStop(1, 'rgba(118,9,11,0.78)');
+  grad.addColorStop(0, 'rgba(34,0,2,0.95)');
+  grad.addColorStop(0.16, 'rgba(56,1,3,0.93)');
+  grad.addColorStop(0.32, 'rgba(96,4,6,0.88)');
+  grad.addColorStop(0.6, 'rgba(128,9,10,0.84)');
+  grad.addColorStop(1, 'rgba(150,14,13,0.8)');
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
-  // wet glints on the thick part
+  // wet glints on the pool
   g.globalCompositeOperation = 'source-atop';
-  for (let i = 0; i < 2; i++) {
-    g.strokeStyle = `rgba(255,190,180,${0.16 + R() * 0.16})`;
-    g.lineWidth = Math.max(1, Rr * 0.07);
+  for (let i = 0; i < 3; i++) {
+    g.strokeStyle = `rgba(255,200,190,${0.12 + R() * 0.16})`;
+    g.lineWidth = Math.max(1, Rr * (0.04 + R() * 0.04));
     g.beginPath();
-    g.arc(cx + (R() - 0.6) * Rr * 0.4, cy + (R() - 0.6) * Rr * 0.4, Rr * (0.2 + R() * 0.25), 3.6, 4.7);
+    g.arc(cx + (R() - 0.6) * Rr * 0.5, cy + (R() - 0.6) * Rr * 0.5, Rr * (0.15 + R() * 0.3), 3.5 + R() * 0.4, 4.4 + R() * 0.5);
     g.stroke();
   }
-  return { c, Rr };
+  // a touch of lens blur: it sits on the glass, out of focus
+  const o = document.createElement('canvas');
+  o.width = o.height = size;
+  const og = o.getContext('2d');
+  og.filter = `blur(${Math.max(0.5, size / 420).toFixed(2)}px)`;
+  og.drawImage(c, 0, 0);
+  return { c: o, Rr };
 }
 
 export class ScreenBlood {
@@ -108,15 +126,24 @@ export class ScreenBlood {
       this._add(ex, ey, power, Math.atan2(ey - H / 2, ex - W / 2));
     }
   }
-  // a light spatter (blood sprayed toward the camera from a kill right in front of you)
-  splash(power = 0.6) {
+  // a spatter on the glass from blood thrown at the camera (a heavy blow or a kill right in front of
+  // you). sx, sy: where the wound is on screen (0..1, y down), if known: the blood lands beside it,
+  // pushed out toward the edge so the target stays readable, and sprays on outward
+  splash(power = 0.6, sx = null, sy = null) {
     if (!this.on) return;
     const W = this.cv.width, H = this.cv.height;
-    const n = 1;
-    for (let i = 0; i < n; i++) {
-      const x = W * (0.12 + R() * 0.76), y = H * (0.1 + R() * 0.45);
-      this._add(x, y, power * (0.6 + R() * 0.5), R() * 6.283);
+    let x, y, dirA;
+    if (sx !== null && sy !== null && sx > -0.2 && sx < 1.2 && sy > -0.2 && sy < 1.2) {
+      let dx = sx - 0.5, dy = sy - 0.5;
+      const l = Math.hypot(dx, dy);
+      if (l < 0.06) { const a = R() * 6.283; dx = Math.cos(a); dy = Math.sin(a) * 0.6; } else { dx /= l; dy /= l; }
+      x = W * Math.min(0.9, Math.max(0.1, sx + dx * (0.15 + R() * 0.1)));
+      y = H * Math.min(0.75, Math.max(0.1, sy + dy * (0.12 + R() * 0.08)));
+      dirA = Math.atan2(dy, dx) + (R() - 0.5) * 0.6;
+    } else {
+      x = W * (0.12 + R() * 0.76); y = H * (0.1 + R() * 0.45); dirA = R() * 6.283;
     }
+    this._add(x, y, power * (0.6 + R() * 0.5), dirA);
   }
   _add(x, y, power, dirA) {
     if (this.splats.length > 14) this.splats.shift();

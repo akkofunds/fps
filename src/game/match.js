@@ -416,7 +416,7 @@ export class Match {
             const vv = v, ink = d.s === 'ink';
             this.fx.spurt((out) => (vv.alive && vv.view ? vv.view.rig.bones[3].getWorldPosition(out) : null), hd, 1.8, 1.1, ink);
             if (!ink) this.fx.goreChunks(p, hd, 3, 1);
-            if (e === this.local && !ink && p.distanceTo(this.camera.position) < 5.5) this.app.hud.bloodSplash(0.45);
+            if (e === this.local && !ink && p.distanceTo(this.camera.position) < 5.5) { const sp = p.clone().project(this.camera); this.app.hud.bloodSplash(0.45, sp.z < 1 ? (sp.x + 1) / 2 : null, (1 - sp.y) / 2); }
           }
           if (v === this.local) this.fx.shake(fin ? 0.35 : 0.12);
         }
@@ -1359,7 +1359,7 @@ export class Match {
             this.fx.goreDeath(v.pos.clone(), kd, k && k.mage === 'inkweaver');
             if (v.view) { v.view.blood.setAmount(1); v.view.blood.wound(v.view.rig.bones[3].getWorldPosition(new THREE.Vector3()).addScaledVector(kd, -0.2), 0.2); }
             // a kill right in front of you sprays the lens
-            if (v !== this.local && v.pos.distanceTo(this.camera.position) < 6.5) hud.bloodSplash(0.9);
+            if (v !== this.local && v.pos.distanceTo(this.camera.position) < 6.5) { const sp = v.pos.clone().setY(v.pos.y + 1.2).project(this.camera); hud.bloodSplash(0.9, sp.z < 1 ? (sp.x + 1) / 2 : null, (1 - sp.y) / 2); }
           } else this.fx.deathBurst(v.pos);
           this.sound('death', v.pos, 0.8, 30);
           v.hideAt = this.time + 2.4;
