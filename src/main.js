@@ -60,10 +60,11 @@ function detectQuality() {
 // colour grade (HDR, before tone mapping): gentle saturation/contrast lift + vignette
 const GRADE = {
   uniforms: { tDiffuse: { value: null }, uSat: { value: 1.12 }, uContrast: { value: 1.07 }, uVig: { value: 0.32 }, uPulse: { value: 0 },
+    uImp: { value: 0 }, uImpInv: { value: 0 }, uImpA: { value: new THREE.Vector3() }, uImpB: { value: new THREE.Vector3(2, 2, 2) },
     uRip: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] }, uAspect: { value: 1.78 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uSat, uContrast, uVig, uPulse, uAspect; uniform vec4 uRip[4]; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float uSat, uContrast, uVig, uPulse, uAspect, uImp, uImpInv; uniform vec3 uImpA, uImpB; uniform vec4 uRip[4]; varying vec2 vUv;
     void main(){
       // shockwave ripples: the frame refracts in thin rings racing out of each impact
       vec2 uv = vUv; float glint = 0.0;
@@ -90,6 +91,19 @@ const GRADE = {
       float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       c.rgb = mix(vec3(l), c.rgb, uSat);
       c.rgb = (c.rgb - 0.18) * uContrast + 0.18;
+      // impact frame: the whole picture snaps to two tones (dark silhouettes on light), then inverts
+      if (uImp > 0.0) {
+        // luminance of a slightly blurred frame, so grass and leaves fall into clean shapes, not noise
+        vec3 lw = vec3(0.2126, 0.7152, 0.0722);
+        float L = dot(max(c.rgb, 0.0), lw) * 0.2;
+        for (int i = 0; i < 8; i++) {
+          float a = float(i) * 0.785398;
+          L += dot(max(texture2D(tDiffuse, uv + vec2(cos(a), sin(a) * uAspect) * 0.009).rgb, 0.0), lw) * 0.1;
+        }
+        float tt = smoothstep(0.33, 0.47, L / (L + 0.45));
+        tt = mix(tt, 1.0 - tt, uImpInv);
+        c.rgb = mix(c.rgb, mix(uImpA, uImpB, tt), uImp);
+      }
       vec2 v = vUv - 0.5;
       c.rgb *= 1.0 - uVig * smoothstep(0.35, 0.85, length(v * vec2(1.1, 1.0)));
       gl_FragColor = vec4(max(c.rgb, 0.0), c.a);
@@ -247,6 +261,7 @@ class App {
     this.grade = new ShaderPass(GRADE);
     this.composer.addPass(this.grade);
     POST.ripple = (p, r, k, cam) => this.ripple(p, r, k, cam);
+    POST.impact = (o) => this.impactFrame(o);
     this.composer.addPass(new OutputPass());
     this.composer.setPixelRatio(r.getPixelRatio());
     this.composer.setSize(this.width, this.height);
@@ -268,6 +283,17 @@ class App {
   // a heavy blow: the frame blurs out of the centre for an instant (Medium and up)
   impactPulse(k = 1) { this.pulse = Math.min(1.2, Math.max(this.pulse || 0, k)); }
 
+  // an anime impact frame: ~2 frames of hard two-tone, then the same inverted (Medium and up; can be
+  // turned off in settings). Never more than one burst per half second, so it can't strobe.
+  impactFrame(o = {}) {
+    if (!this.grade || this.settings.flashes === false) return;
+    const now = performance.now();
+    if (this._impUntil && now < this._impUntil + 500) return;
+    const dur = Math.min(0.12, o.dur || 0.09);
+    this._imp = { t: 0, dur, a: o.a || [0, 0, 0], b: o.b || [2, 2, 2], inv: o.inv !== false };
+    this._impUntil = now + dur * 1000;
+  }
+
   renderScene(scene, camera) {
     if (this.renderer.shadowMap.enabled && (this._frame++ & 1) === 0) this.renderer.shadowMap.needsUpdate = true;
     if (this.composer && !this.noPost) {
@@ -282,6 +308,16 @@ class App {
         this.rays.uniforms.uK.value = on && fwd > 0 ? Math.min(1, fwd * 2) * (1 - Math.min(1, Math.max(0, Math.max(Math.abs(sp.x), Math.abs(sp.y)) - 1) / 0.6)) : 0;
       }
       if (this.gtao) { this.gtao.scene = scene; this.gtao.camera = camera; }
+      if (this._imp && this.grade) {
+        // stepped per rendered frame (never more than 1/30 s a frame) so it always shows
+        const I = this._imp, U = this.grade.uniforms, now = performance.now();
+        I.t += I.last ? Math.min((now - I.last) / 1000, 1 / 30) : 0; I.last = now;
+        if (I.t >= I.dur) { this._imp = null; U.uImp.value = 0; }
+        else {
+          U.uImp.value = 1; U.uImpInv.value = I.inv && I.t >= I.dur * 0.5 ? 1 : 0;
+          U.uImpA.value.set(I.a[0], I.a[1], I.a[2]); U.uImpB.value.set(I.b[0], I.b[1], I.b[2]);
+        }
+      }
       this.composer.render();
     }
     else this.renderer.render(scene, camera);

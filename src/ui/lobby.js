@@ -117,6 +117,8 @@ export class Lobby {
     $('sInvert').onchange = () => { s.invertY = $('sInvert').checked; app.saveSettings(); };
     $('sGore').checked = s.gore !== false;
     $('sGore').onchange = () => { s.gore = $('sGore').checked; app.saveSettings(); app.applySettings(); };
+    $('sFlash').checked = s.flashes !== false;
+    $('sFlash').onchange = () => { s.flashes = $('sFlash').checked; app.saveSettings(); app.applySettings(); };
     $('sPerf').value = s.perfMode || 'off';
     $('sPerf').onchange = () => { s.perfMode = $('sPerf').value; app.saveSettings(); toast('Reloading to apply optimization…'); setTimeout(() => location.reload(), 700); };
     $('sDyn').checked = s.dynamicRes !== false;

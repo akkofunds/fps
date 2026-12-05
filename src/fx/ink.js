@@ -383,6 +383,7 @@ Object.assign(Fx.prototype, {
           splat = new THREE.Mesh(flat(), new THREE.MeshBasicMaterial({ map: splatTex(), transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1 }));
           splat.position.set(p.x, gy + 0.04, p.z); splat.rotation.y = R() * 6.283; splat.scale.setScalar(3.6 * size * (0.8 + R() * 0.4)); this.scene.add(splat);
           this.groundShock(new THREE.Vector3(p.x, gy + 0.05, p.z), 2.2 * size, { core: [2.0, 1.4, 0.45], edge: [0.06, 0.05, 0.04] });
+          if (this.taliLand) this.taliLand(p, gy, size);
           for (let k = 0; k < 14; k++) { const a = R() * 6.283, v = 5 + R() * 7; this.fire.emit(p.x, gy + 0.4, p.z, Math.cos(a) * v, 2 + R() * 6, Math.sin(a) * v, 0.6, 0.1, 0.01, GOLD, GOLD0, 2, 4); }
           for (let k = 0; k < 7; k++) { const a = R() * 6.283, v = 3 + R() * 4; this.smoke.emit(p.x, gy + 0.4, p.z, Math.cos(a) * v, 2 + R() * 3, Math.sin(a) * v, 0.6, 0.25, 0.7, INKC, INK0, 2, 6); }
           if (R() < 0.35) this.light(new THREE.Vector3(p.x, gy + 1, p.z), 10 * size, 8, 0.15, 0xffc45a);

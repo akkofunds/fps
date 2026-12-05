@@ -3,6 +3,8 @@ import { $, el, show } from './dom.js';
 import { ABILITY_ICON, ICONS } from './icons.js';
 import { ULT_COST, MOVE } from '../config.js';
 import { BAL } from '../game/balance.js';
+import { ScreenBlood } from './screenBlood.js';
+import { GORE } from '../fx/gore.js';
 
 // In-match HUD: health, ability bar with cooldown sweeps, timer/score, kill feed, name tags,
 // damage numbers, hit markers, damage direction, death/scoreboard/end screens.
@@ -19,6 +21,7 @@ export class Hud {
     this.tags = new Map();
     this.nums = [];
     this.sbOpen = false;
+    this.screenBlood = new ScreenBlood(this.root);
     app.input.on('scoreboard', (on) => { this.sbOpen = on && !!this.board; if (this.match && this.sbOpen) this.renderBoard(); show('scoreboard', this.sbOpen && !!this.match && !this.match.ended); });
   }
 
@@ -143,6 +146,8 @@ export class Hud {
     this._nums(dt, m);
     if (this.sbOpen) { this._sbT = (this._sbT || 0) - dt; if (this._sbT <= 0) { this._sbT = 0.5; this.renderBoard(); } }
     // fade hurt overlay
+    this.screenBlood.on = GORE.on;
+    this.screenBlood.update(dt);
     this.hurtV = Math.max(0, (this.hurtV || 0) - dt * 1.6);
     this.set('hv', Math.round(this.hurtV * 50), (v) => { $('hurtVig').style.opacity = v / 50; });
     this.hurtD = Math.max(0, (this.hurtD || 0) - dt * 1.4);
@@ -245,8 +250,17 @@ export class Hud {
 
   hurt(amount, from) {
     this.hurtV = Math.min(1, (this.hurtV || 0) + amount / 50);
-    if (from && from !== this.match.local) { this.hurtFrom = from.pos.clone(); this.hurtD = 1; }
+    let side = null;
+    const me = this.match && this.match.local;
+    if (from && from !== me) {
+      this.hurtFrom = from.pos.clone(); this.hurtD = 1;
+      if (me && this.match.cam) side = Math.atan2(from.pos.x - me.pos.x, from.pos.z - me.pos.z) - this.match.cam.yaw + Math.PI / 2;
+    }
+    // blood on the lens: a little from every real hit, a lot from a heavy one
+    if (amount >= 6) this.screenBlood.hit(amount, side);
   }
+  // blood sprayed at the camera (a kill / brutal hit right in front of you)
+  bloodSplash(power) { this.screenBlood.splash(power); }
 
   denied(id) { const a = this.ab[id]; if (!a) return; a.d.classList.remove('deny'); void a.d.offsetWidth; a.d.classList.add('deny'); }
   flashUlt() {
@@ -289,7 +303,7 @@ export class Hud {
     else t.innerHTML = `${livesLeft > 0 ? `<span class="ds-lives">${'♥'.repeat(livesLeft)}</span> ${livesLeft} ${livesLeft === 1 ? 'LIFE' : 'LIVES'} LEFT · ` : ''}RESPAWN IN <b id="dsTimer">${Math.ceil(rt || 3)}</b>`;
     show('deathScreen', true);
   }
-  respawned() { show('deathScreen', false); this.deathAt = 0; }
+  respawned() { show('deathScreen', false); this.deathAt = 0; this.screenBlood.clear(); }
 
   // matchmaking lobby bar (shown while the queue is still filling); q = null hides it
   queueState(q) {

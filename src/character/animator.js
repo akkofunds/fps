@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { B, NB, UPPER_MASK } from './rig.js';
 import { Pose, setE, setS, addE, blend, sampleClip, legIK, getQ, putQ, bakeWorldClip } from './pose.js';
 import * as C from './clips.js';
+import { MOCAP_RUN, MOCAP_JUMP, LEAP_GAIN, runBeta, sampleRun, sampleJump, jumpTime } from './mocap.js';
 const C_SPRINT = C.SPRINT;
 
 // Character animation: a small layered state machine on top of a canonical rig.
@@ -114,6 +115,13 @@ const STYLES = {
   caster: { swing: 0.95, swingR: 0.45, lean: 0.9, bounce: 0.95, sway: 1, settle: 0.5, roll: 1.1, twist: 0.95, elbow: 0.95, kick: 0.95, stride: 1, fidget: 'fidgetM' },
 };
 
+// the motion-captured run drives everything but the legs (re-solved with IK onto its foot paths)
+// and the staff / cape (their own systems); its toes go on after the IK
+const MO_MASK = new Float32Array(NB).fill(1);
+for (const i of [B.upperLegL, B.lowerLegL, B.footL, B.toesL, B.upperLegR, B.lowerLegR, B.footR, B.toesR, B.propR, B.cape]) MO_MASK[i] = 0;
+const TOES_MASK = new Float32Array(NB);
+TOES_MASK[B.toesL] = TOES_MASK[B.toesR] = 1;
+
 const BAKED = new Map(); // retargeted clips, shared by every instance of the same model
 const FIST_ACTIONS = new Set([ACTIONS.m1a, ACTIONS.m1b, ACTIONS.m1c, ACTIONS.m1d]);
 
@@ -185,6 +193,9 @@ export class Animator {
     if (kind === 'land') {
       const impact = Math.max(0, -(data.vy || 0));
       this.dipV -= Math.min(2.4, impact * 0.16);
+      // out of a running leap the stride carries on from the foot it lands on (the lead leg: the
+      // capture's left, or the right when it was mirrored)
+      if (this.airW > 0.5 && (this.jumpRunW || 0) > 0.5) this.phase = (this.jumpMirror ? 0.5 : 0) + 0.02;
       return;
     }
     if (kind === 'hit') {
@@ -254,10 +265,22 @@ export class Animator {
     this.speed = speed;
     this.vy = s.vel.y;
 
-    // air weight (small grace so slopes and steps don't flicker into the fall pose)
+    // take-off (or a fresh upward kick in the air: double jump, launcher): remember how fast we left
+    // and how we were moving: that picks the jump capture and the foot it springs off
+    if (!s.grounded && (this.wasGrounded || s.vel.y > (this.prevVy ?? 0) + 2.5)) {
+      this.jumpV0 = Math.max(0, s.vel.y);
+      this.jumpRunW = sstep(1.2, 3.2, speed) * sstep(0.2, 0.7, this.vz / Math.max(speed, 0.01));
+      // spring off the foot that's planted (or nearest to it): the capture leaves from the right
+      const g = (((this.phase - (this.betaNow ?? 0.3) / 2) % 1) + 1) % 1;
+      this.jumpMirror = g < 0.25 || g > 0.75;
+    }
+    this.wasGrounded = s.grounded; this.prevVy = s.vel.y;
+    // air weight (small grace so slopes and steps don't flicker into the fall pose; a real jump
+    // shows its push-off straight away)
     if (s.grounded) this.airT = 0; else this.airT += dt;
-    const airTarget = this.airT > 0.07 ? 1 : 0;
-    this.airW = damp(this.airW, airTarget, airTarget ? 10 : 22, dt);
+    const jumping = !s.grounded && (this.jumpV0 || 0) > 3;
+    const airTarget = this.airT > (jumping ? 0 : 0.07) ? 1 : 0;
+    this.airW = damp(this.airW, airTarget, airTarget ? (jumping ? 16 : 10) : 22, dt);
 
     // landing dip spring
     const k = 170, c = 2 * Math.sqrt(k) * 0.72;
@@ -491,22 +514,31 @@ export class Animator {
     //  run ~170-185 steps/min, foot down ~25-30% of the stride (a flight phase between steps),
     //  ground contact length ~1.3 leg lengths
     const Lg = rig.legLen || 0.85, legK = Math.sqrt(Lg / 0.88);
+    // direction (local)
+    const mx = speed > 1e-3 ? this.vx / speed : 0, mz = speed > 1e-3 ? this.vz / speed : 1;
+    const theta = Math.atan2(mx, mz); // 0 fwd, + left
     const Twalk = lerp(1.18, 0.98, clamp((speed - 0.4) / 1.6, 0, 1));
     const Trun = lerp(0.76, 0.64, clamp((speed - 3) / (RUN_SPEED - 3), 0, 1));
     // sideways: shorter, quicker steps (a side-shuffle rhythm) instead of the legs splitting wide
     const sideK = this.speed > 0.3 ? Math.abs(this.vx) / this.speed : 0;
-    const T = lerp(Twalk, Trun, wFast) * legK * (st.stride || 1) * (this.lobby ? 1.05 : 1) * (1 - 0.28 * sideK * wFast);
+    const Tproc = lerp(Twalk, Trun, wFast) * legK * (st.stride || 1) * (this.lobby ? 1.05 : 1) * (1 - 0.28 * sideK * wFast);
+    // the motion-captured run takes over running forward and diagonally forward (strafing and
+    // backpedalling stay procedural). Toward a sprint the stride quickens (0.74 → 0.62 s, as cadence
+    // rises with speed; shorter legs step a little quicker) and each foot covers a little more ground
+    // while it is down.
+    const mo = MOCAP_RUN;
+    const wMo = this.mocap === false ? 0 : wFast * sstep(0.15, 0.65, mz);
+    const kSp = sstep(mo.speed, RUN_SPEED, speed);
+    const stretch = 1 + 0.12 * kSp;
+    const T = lerp(Tproc, lerp(mo.dur, 0.6, kSp) * Math.pow(Lg / mo.legLen, 0.25) * (st.stride || 1), wMo);
     const betaRun = clamp(1.3 * Lg * (1 - 0.35 * sideK) / Math.max(speed * T, 1e-3), 0.24, 0.45);
-    const beta = lerp(0.6, betaRun, wFast);
+    const beta = lerp(lerp(0.6, betaRun, wFast), wMo > 0.001 ? runBeta(mo, rig, Math.max(speed, 0.5), T, stretch) : 0, wMo);
+    this.betaNow = beta;
     const Ls = speed * beta * T;
     // running: the foot lands a little ahead of the hips and pushes off well behind them
     const touch = lerp(0.5, 0.42, wFast);
     if (speed > 0.05) this.phase = (this.phase + dt / T) % 1;
     else this.phase = damp(this.phase, Math.round(this.phase * 2) / 2, 3, dt) % 1;
-
-    // direction (local)
-    const mx = speed > 1e-3 ? this.vx / speed : 0, mz = speed > 1e-3 ? this.vz / speed : 1;
-    const theta = Math.atan2(mx, mz); // 0 fwd, + left
     let hy;
     if (Math.abs(theta) <= 1.85) hy = clamp(theta * 0.5, -0.75, 0.75);
     else hy = clamp(wrapPi(theta - Math.PI) * 0.35, -0.6, 0.6);
@@ -559,7 +591,8 @@ export class Animator {
     // pelvis/torso motion from the stride
     const stride = Ls > 1e-3 ? (feet.L.along - feet.R.along) / Ls : 0; // + when L foot ahead
     // trunk: ~3° forward walking, ~7° running, a little more while accelerating
-    const leanT = ((2.5 + 4.5 * wFast) * Math.max(0, fwdness) - 3 * wFast * Math.max(0, -fwdness)) * st.lean + clamp(this.az * 0.9, -5, 7) * wRun;
+    const leanBase = ((2.5 + 4.5 * wFast) * Math.max(0, fwdness) - 3 * wFast * Math.max(0, -fwdness)) * st.lean;
+    const leanT = leanBase + clamp(this.az * 0.9, -5, 7) * wRun;
     const bankT = clamp(-this.ax * 0.8 + this.yawRate * 2.2 * Math.min(1, speed / 3), -8, 8) * wRun;
     // under-damped springs: the torso overshoots a little when you stop or cut, then settles
     const lean = spring(this.sLean, leanT, 70, st.settle, dt);
@@ -618,7 +651,9 @@ export class Animator {
       tgt[side] = (this._tg || (this._tg = { L: new THREE.Vector3(), R: new THREE.Vector3() }))[side].set(bx + mx * f.along, ankleH + f.lift, bz + mz * f.along);
       tgt[side].pitch = f.pitch;
       tgt[side].yaw = (hipYawD * 0.7 + f.sg * 7);
+      tgt[side].roll = 0;
     }
+    if (wMo > 0.001) this._mocapRun(P, tgt, { w: wMo, beta, T, stretch, speed, kSp, mx, mz, hipYawD, lean: lean - leanBase + 5 * kSp, bank, drag });
     // idle: world-locked feet that re-step when the body turns or drifts away
     const idleTgt = this._plantedFeet(dt, s, wRun, tgt);
     for (const side of ['L', 'R']) {
@@ -632,14 +667,45 @@ export class Animator {
         const wz = s.pos.z - x * Math.sin(s.yaw) + z * Math.cos(s.yaw);
         gy = clamp(this.groundAt(wx, wz) - s.pos.y, -0.25, 0.25);
       }
-      g.set(x, y + gy, z); g.pitch = lerp(it.pitch, g.pitch, w); g.yaw = lerp(it.yaw, g.yaw, w); g.gy = gy;
+      g.set(x, y + gy, z); g.pitch = lerp(it.pitch, g.pitch, w); g.yaw = lerp(it.yaw, g.yaw, w); g.roll *= w; g.gy = gy;
     }
     // lower the pelvis if a foot needs to reach down a slope
     const drop = Math.min(0, Math.min(tgt.L.gy, tgt.R.gy));
     P.hip[1] += drop;
-    legIK(P, rig, 'L', tgt.L, tgt.L.pitch, tgt.L.yaw);
-    legIK(P, rig, 'R', tgt.R, tgt.R.pitch, tgt.R.yaw);
+    legIK(P, rig, 'L', tgt.L, tgt.L.pitch, tgt.L.yaw, tgt.L.roll);
+    legIK(P, rig, 'R', tgt.R, tgt.R.pitch, tgt.R.yaw, tgt.R.roll);
     for (const side of ['L', 'R']) setE(P, B['toes' + side], -Math.max(0, tgt[side].pitch) * 0.7, 0, 0);
+    if (wMo > 0.001) blend(P, P, this.mo, wMo, TOES_MASK);
+  }
+
+  // The motion-captured run (see mocap.js), layered over the procedural gait with weight o.w: the
+  // captured upper body and pelvis, steered the way the procedural one is (hips toward the travel
+  // direction with the chest counter-turned to the aim, extra lean at a sprint or when accelerating,
+  // banking into turns, gaze held level, arms dragging behind sharp turns), and the captured foot
+  // paths turned to the travel direction as the IK targets.
+  _mocapRun(P, tgt, o) {
+    const rig = this.rig, st = this.style;
+    const M = this.mo || (this.mo = new Pose());
+    const mf = this._mf || (this._mf = { L: {}, R: {} });
+    M.reset();
+    const armK = (1 + 0.3 * o.kSp) * (st.swing || 1);
+    sampleRun(MOCAP_RUN, rig, this.phase, o.beta, { speed: o.speed, T: o.T, stretch: o.stretch, armGainL: armK, armGainR: armK * (st.swingR ?? 1), minWidth: Math.abs(rig.legs.L.hipOff.x) * 0.5, flight: 0.6, bounce: 0.6, hipYaw: this.hipYaw, mx: o.mx, mz: o.mz, footYaw: this.hipYaw * 0.7 }, M, mf);
+    const hy = o.hipYawD, ln = o.lean, bk = o.bank, dr = clamp(o.drag, -10, 10);
+    addE(M, B.hips, ln * 0.3, hy, bk * 0.5);
+    addE(M, B.spine, ln * 0.45, -hy * 0.4, bk * 0.3);
+    addE(M, B.chest, ln * 0.25, -hy * 0.35, 0);
+    addE(M, B.upperChest, 0, -hy * 0.2, 0);
+    addE(M, B.neck, -ln * 0.45, -hy * 0.05, -bk * 0.3);
+    addE(M, B.head, -ln * 0.5, this.yawRate * 3, -bk * 0.4);
+    addE(M, B.upperArmL, 0, 0, -dr); addE(M, B.upperArmR, 0, 0, -dr);
+    M.hip[1] += this.dip;
+    blend(P, P, M, o.w, MO_MASK);
+    const w = o.w;
+    for (const side of ['L', 'R']) {
+      const f = mf[side], g = tgt[side];
+      g.set(lerp(g.x, f.x, w), lerp(g.y, f.y, w), lerp(g.z, f.z, w));
+      g.pitch = lerp(g.pitch, f.pitch, w); g.yaw = lerp(g.yaw, f.yaw + hy * 0.7, w); g.roll = lerp(g.roll, f.roll, w);
+    }
   }
 
   _plantedFeet(dt, s, wRun, gait) {
@@ -704,7 +770,50 @@ export class Animator {
   }
 
   // ---------------------------------------------------------------- air
+  // Motion-captured flight (see mocap.js): the running leap when we took off moving forward, the
+  // standing high jump from a standstill (or sideways / backwards), blended by the take-off speed.
+  // The clip is driven by the vertical speed, so the push-off, the tuck at the top and the legs
+  // reaching for the ground always line up with the arc, however high the jump goes.
   _airPose(s) {
+    if (this.mocap === false) return this._airPoseProc(s);
+    const P = this.air.reset(), J = MOCAP_JUMP;
+    const vy = s.vel.y, v0 = this.jumpV0 || 0;
+    // flight progress: 0 take-off, 0.5 apex, 1 back at take-off height (a walk-off starts at the top)
+    const u = vy > 0 ? 0.5 * (1 - Math.min(1, vy / Math.max(v0, 0.5))) : 0.5 + 0.5 * Math.min(1, -vy / Math.max(v0, 6.5));
+    const wRun = this.jumpRunW || 0, mir = !!this.jumpMirror;
+    if (wRun < 0.999) {
+      sampleJump(J.stand, jumpTime(J.stand, u), P, mir);
+      // a game jump goes ~1.5 m up: over the top the knees tuck up (as you would to clear
+      // something), then reach back down for the landing
+      const f = sstep(0.1, 0.42, u) * (1 - sstep(0.58, 0.9, u)) * sstep(2.5, 6, v0); // (not on a walk-off)
+      if (f > 0.001) {
+        for (const sd of ['L', 'R']) { addE(P, B['upperLeg' + sd], -48 * f, 0, 0); addE(P, B['lowerLeg' + sd], 96 * f, 0, 0); addE(P, B['foot' + sd], 18 * f, 0, 0); addE(P, B['upperArm' + sd], -24 * f, 0, 0); addE(P, B['foreArm' + sd], -46 * f, 0, 0); }
+        addE(P, B.spine, 9 * f, 0, 0); addE(P, B.chest, 5 * f, 0, 0); addE(P, B.head, -8 * f, 0, 0);
+      }
+    }
+    if (wRun > 0.001) {
+      const R = sampleJump(J.leap, jumpTime(J.leap, u), (this.airR || (this.airR = new Pose())).reset(), mir, LEAP_GAIN);
+      // an athlete's stride leap: the arm opposite the lead leg drives forward, the other back, and
+      // the lead knee stays bent through the flight instead of a dancer's straight split
+      const f = Math.sin(Math.PI * Math.min(1, u * 1.15)), lead = mir ? 'R' : 'L', opp = mir ? 'L' : 'R';
+      addE(R, B['upperArm' + opp], -42 * f, 0, 0); addE(R, B['foreArm' + opp], -30 * f, 0, 0);
+      addE(R, B['upperArm' + lead], 26 * f, 0, 0); addE(R, B['foreArm' + lead], -18 * f, 0, 0);
+      addE(R, B['lowerLeg' + lead], 34 * f, 0, 0);
+      if (wRun >= 0.999) P.copy(R); else blend(P, P, R, wRun);
+    }
+    addE(P, B.hips, 0, this.hipYaw * R2D * 0.5, 0);
+    // touchdown: as the fall gets back to take-off height the pelvis settles so the lowest foot is
+    // at the ground, so the feet meet the floor instead of hovering above or sinking into it
+    const wG = sstep(0.7, 1, u);
+    if (wG > 0.001) P.hip[1] = -this._lowFoot(P) * wG;
+  }
+  // how far the lowest point of either foot (ankle or ball) sits above where it stands at rest
+  _lowFoot(P) {
+    const { X } = this._fk(P), c = this.rig.canon;
+    return Math.min(X[B.footL].y - c[B.footL].y, X[B.toesL].y - c[B.toesL].y, X[B.footR].y - c[B.footR].y, X[B.toesR].y - c[B.toesR].y);
+  }
+  // the hand-keyed flight (kept for comparison: animator.mocap = false)
+  _airPoseProc(s) {
     const P = this.air.reset();
     const vy = s.vel.y;
     const fall = sstep(2.5, -5, vy);

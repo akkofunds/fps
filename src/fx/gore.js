@@ -20,7 +20,7 @@ const R = Math.random;
 const _v = new THREE.Vector3(), _n = new THREE.Vector3(), _t = new THREE.Vector3(), _b = new THREE.Vector3(), _p = new THREE.Vector3();
 
 // colours (linear): blood, and Inkweaver's ink (black with a gold sheen)
-const BLOOD = [0.16, 0.006, 0.008], INK = [0.02, 0.016, 0.014];
+const BLOOD = [0.115, 0.004, 0.005], INK = [0.02, 0.016, 0.014];
 
 // ---------------------------------------------------------------- droplets
 const DROP_VS = /* glsl */`
@@ -133,7 +133,7 @@ const DECAL_FS = /* glsl */`
     vec4 t = texture2D(uTex, vUv);
     float a = t.a * vD.y;
     if (a < 0.02) discard;
-    vec3 col = t.rgb * mix(1.0, 0.5, vD.z);                     // dries darker
+    vec3 col = t.rgb * vec3(0.82, 0.7, 0.7) * mix(1.0, 0.42, vD.z);   // dark, and drying darker
     if (vD.w > 0.5) { float l = dot(t.rgb, vec3(0.3, 0.6, 0.1)); col = vec3(0.012, 0.01, 0.009) + vec3(1.0, 0.75, 0.3) * smoothstep(0.12, 0.5, l) * 0.6; }
     gl_FragColor = vec4(col, a);
     #include <tonemapping_fragment>
@@ -193,12 +193,82 @@ class Decals {
   }
 }
 
+// ---------------------------------------------------------------- chunks
+// small wet bits of flesh thrown out of the worst hits: tumbling, bouncing, sliding to a stop and
+// staining the ground where they land; they lie there a while and then sink away
+const CHUNK_COLS = [[0.2, 0.012, 0.012], [0.12, 0.006, 0.008], [0.3, 0.05, 0.045], [0.07, 0.004, 0.005], [0.42, 0.13, 0.1]];
+class Chunks {
+  constructor(scene, max, onLand) {
+    this.max = max; this.onLand = onLand; this.list = [];
+    const geos = [];
+    for (let v = 0; v < 3; v++) {
+      const g = new THREE.IcosahedronGeometry(1, v === 2 ? 1 : 0);
+      const pa = g.attributes.position;
+      // lumpy, torn shapes
+      const seen = new Map();
+      for (let i = 0; i < pa.count; i++) {
+        const key = Math.round(pa.getX(i) * 1e3) + ',' + Math.round(pa.getY(i) * 1e3) + ',' + Math.round(pa.getZ(i) * 1e3);
+        let k = seen.get(key); if (k === undefined) { k = 0.62 + R() * 0.6; seen.set(key, k); }
+        pa.setXYZ(i, pa.getX(i) * k * (v === 1 ? 1.5 : 1), pa.getY(i) * k * (v === 1 ? 0.6 : 0.85), pa.getZ(i) * k);
+      }
+      g.computeVertexNormals();
+      geos.push(g);
+    }
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.0, flatShading: false });
+    this.meshes = geos.map((g) => {
+      const m = new THREE.InstancedMesh(g, mat, Math.ceil(max / 3));
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.ceil(max / 3) * 3), 3);
+      m.count = 0; m.frustumCulled = false; m.castShadow = false;
+      scene.add(m);
+      return m;
+    });
+    this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(); this.s = new THREE.Vector3();
+  }
+  add(p, v, size) {
+    if (this.list.length >= this.max) this.list.shift();
+    const c = CHUNK_COLS[(R() * CHUNK_COLS.length) | 0];
+    this.list.push({ p: p.clone(), v: v.clone(), size, rot: new THREE.Vector3(R() * 6, R() * 6, R() * 6), spin: new THREE.Vector3((R() - 0.5) * 22, (R() - 0.5) * 22, (R() - 0.5) * 22),
+      t: 0, life: 14 + R() * 10, geo: (R() * 3) | 0, col: c, rest: false, landed: false });
+  }
+  update(dt) {
+    const counts = [0, 0, 0];
+    for (let i = 0; i < this.list.length; i++) {
+      const c = this.list[i];
+      c.t += dt;
+      if (c.t > c.life) { this.list.splice(i, 1); i--; continue; }
+      if (!c.rest) {
+        c.v.y -= 9.8 * dt;
+        c.p.addScaledVector(c.v, dt);
+        c.rot.addScaledVector(c.spin, dt);
+        const gy = groundH(c.p.x, c.p.z) + c.size * 0.45;
+        if (c.p.y < gy) {
+          c.p.y = gy;
+          if (!c.landed) { c.landed = true; this.onLand(c.p, c.v, c.size); }
+          if (Math.abs(c.v.y) < 1.2) { c.v.set(c.v.x * 0.5, 0, c.v.z * 0.5); if (Math.hypot(c.v.x, c.v.z) < 0.15) c.rest = true; }
+          else { c.v.y *= -0.28; c.v.x *= 0.55; c.v.z *= 0.55; c.spin.multiplyScalar(0.5); }
+        }
+      }
+      const mesh = this.meshes[c.geo], k = counts[c.geo]++;
+      if (k >= mesh.instanceMatrix.count) continue;
+      const sink = Math.max(0, (c.t - (c.life - 3)) / 3);
+      this.s.setScalar(c.size * (1 - sink * 0.9));
+      this.q.setFromEuler(this.e.set(c.rot.x, c.rot.y, c.rot.z));
+      this.m4.compose(this.s.y > 0 ? c.p : c.p, this.q, this.s);
+      if (sink > 0) this.m4.elements[13] -= sink * c.size;
+      mesh.setMatrixAt(k, this.m4);
+      mesh.instanceColor.setXYZ(k, c.col[0], c.col[1], c.col[2]);
+    }
+    this.meshes.forEach((m, i) => { m.count = counts[i]; m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; });
+  }
+}
+
 Object.assign(Fx.prototype, {
   _gore() {
     if (this.gore) return this.gore;
     const big = this.fire.max >= 3500;
     const G = this.gore = { low: !big, clock: 0, recent: [] };
-    G.decals = new Decals(this.scene, big ? 90 : 36);
+    G.decals = new Decals(this.scene, big ? 170 : 60);
     // a drop reaching the ground leaves a splat: bigger drops, bigger splats, stretched the way it flew
     G.drops = new Drops(this.scene, big ? 700 : 260, (x, y, z, vx, vz, r, ink) => {
       if (R() > (big ? 0.55 : 0.3) && r < 0.022) return;   // the smallest drops mostly just vanish
@@ -206,7 +276,11 @@ Object.assign(Fx.prototype, {
       const variant = hs > 1.2 ? [1, 2, 3, 5][(R() * 4) | 0] : [0, 4][(R() * 2) | 0];
       G.decals.add(x, y, z, Math.min(0.9, 0.12 + r * 11) * (0.8 + R() * 0.4), variant, vx, vz, { ink, elong: 1 + Math.min(0.6, hs * 0.08) });
     });
-    this.effects.push({ update: (dt, cam) => { if (cam) this.cam = cam; G.clock += dt; G.drops.update(dt); G.decals.update(dt); return true; } });
+    // flesh chunks: a wet smear where each one lands
+    G.chunks = new Chunks(this.scene, big ? 60 : 24, (p, v, size) => {
+      G.decals.add(p.x, p.y, p.z, 0.25 + size * 5, [1, 2, 3, 5][(R() * 4) | 0], v.x, v.z, { elong: 1.2 + Math.min(0.8, Math.hypot(v.x, v.z) * 0.12) });
+    });
+    this.effects.push({ update: (dt, cam) => { if (cam) this.cam = cam; G.clock += dt; G.drops.update(dt); G.decals.update(dt); G.chunks.update(dt); return true; } });
     return G;
   },
 
@@ -237,14 +311,14 @@ Object.assign(Fx.prototype, {
     const D = d.clone();
     // the gush: the liquid flipbook, turned to the blow on screen
     const tr = this._screenTurn(p, D);
-    const sz = 0.75 + power * 0.45;
+    const sz = 0.5 + power * 0.32;
     this.sheet(tr.along > 0.35 ? 'bloodSpray' : 'bloodBurst', { p: p.clone().addScaledVector(D, 0.05), life: 0.34 + power * 0.06, size0: sz, size1: sz * 1.12, rot: tr.rot, flip: tr.flip, spin: 0, drag: 0, look: ink ? 'inkLiquid' : 'blood' });
     if (power >= 1.2) {
       const t2 = this._screenTurn(p, D.clone().add(_n.set((R() - 0.5) * 1.2, 0.6, (R() - 0.5) * 1.2)).normalize());
       this.sheet('bloodBurst', { p: p.clone(), life: 0.4, size0: sz * 0.8, size1: sz * 0.95, rot: t2.rot, flip: t2.flip, spin: 0, drag: 0, look: ink ? 'inkLiquid' : 'blood', delay: 0.02 });
     }
     // flying drops: most thrown along the blow, a few back and up
-    const n = Math.round((12 + power * 22) * (G.low ? 0.5 : 1));
+    const n = Math.round((18 + power * 30) * (G.low ? 0.5 : 1));
     for (let k = 0; k < n; k++) {
       const back = R() < 0.18;
       let x = (R() - 0.5) * 1.1, y = R() * 0.9 - 0.1, z = (R() - 0.5) * 1.1;
@@ -255,6 +329,52 @@ Object.assign(Fx.prototype, {
     }
     // a faint mist of it hanging in the air for a moment
     this.sheet('volPuff', { p: p.clone().addScaledVector(D, 0.2), v: D.clone().multiplyScalar(1.2 + power), life: 0.45 + power * 0.12, size0: 0.25 + power * 0.15, size1: 0.5 + power * 0.3, look: ink ? 'inkMist' : 'bloodMist', alpha: 0.7, drag: 3, grav: -0.3 });
+  },
+
+  // bits of flesh torn out of a brutal hit
+  goreChunks(p, dir, n = 4, power = 1) {
+    if (!GORE.on) return;
+    const G = this._gore();
+    n = Math.round(n * (G.low ? 0.5 : 1));
+    for (let k = 0; k < n; k++) {
+      const sp = (2.5 + R() * 4.5) * (0.7 + power * 0.3);
+      _v.set(dir.x + (R() - 0.5) * 1.3, 0.35 + R() * 0.9 + (dir.y || 0), dir.z + (R() - 0.5) * 1.3).normalize().multiplyScalar(sp);
+      G.chunks.add(_p.set(p.x + (R() - 0.5) * 0.1, p.y + (R() - 0.5) * 0.1, p.z + (R() - 0.5) * 0.1), _v, 0.022 + R() * R() * 0.05);
+    }
+  },
+
+  // arterial bleeding: the wound pumps out jets of blood with the heartbeat for a few seconds
+  spurt(getPos, dir, dur = 1.6, power = 1, ink = false) {
+    if (!GORE.on) return;
+    const G = this._gore();
+    const D = new THREE.Vector3(dir.x, 0, dir.z); if (D.lengthSq() < 1e-6) D.set(0, 0, 1); D.normalize();
+    let t = 0, beat = 0;
+    this.effects.push({ update: (dt) => {
+      t += dt; beat -= dt;
+      if (beat <= 0) {
+        beat = 0.34 + R() * 0.08;
+        const q = getPos(_t); if (!q) return false;
+        const k = (1 - t / dur) * power;
+        const n = Math.round((G.low ? 6 : 14) * k + 2);
+        for (let i = 0; i < n; i++) {
+          const sp = (2.2 + R() * 2.6) * (0.6 + k * 0.5);
+          G.drops.add(q.x, q.y, q.z, (D.x + (R() - 0.5) * 0.35) * sp, (0.45 + R() * 0.5) * sp * 0.7, (D.z + (R() - 0.5) * 0.35) * sp, 0.012 + R() * 0.02, ink);
+        }
+        if (k > 0.35) {
+          const tr = this._screenTurn(q, D);
+          this.sheet('bloodSpray', { p: q.clone().addScaledVector(D, 0.06), life: 0.26, size0: 0.22 + k * 0.18, size1: 0.3 + k * 0.22, rot: tr.rot, flip: tr.flip, spin: 0, drag: 0, look: ink ? 'inkLiquid' : 'blood' });
+        }
+      }
+      return t < dur;
+    } });
+  },
+
+  // a drop or two falling off a badly hurt fighter (they leave a trail on the ground)
+  bloodDrip(p, vel) {
+    if (!GORE.on) return;
+    const G = this._gore();
+    const n = 1 + ((R() * 2) | 0);
+    for (let k = 0; k < n; k++) G.drops.add(p.x + (R() - 0.5) * 0.18, p.y - 0.1 - R() * 0.2, p.z + (R() - 0.5) * 0.18, (vel ? vel.x * 0.25 : 0) + (R() - 0.5) * 0.3, -0.5 - R(), (vel ? vel.z * 0.25 : 0) + (R() - 0.5) * 0.3, 0.022 + R() * 0.012, false);
   },
 
   // a wound that keeps dripping for a while: getPos(out) → the wound's world position
@@ -284,9 +404,16 @@ Object.assign(Fx.prototype, {
   goreDeath(p, dir, ink = false) {
     if (!GORE.on) return;
     const c = p.clone(); c.y += 1.1;
-    this.bloodHit(c, dir, 2.4, { ink });
-    this.bloodHit(c.clone().addScaledVector(UPV, 0.3), _n.set(-dir.x * 0.5, 0.8, -dir.z * 0.5), 1.4, { ink });
-    this.bloodPool(p, 1.25, 0.55, ink);
+    this.bloodHit(c, dir, 2.8, { ink });
+    this.bloodHit(c.clone().addScaledVector(UPV, 0.3), _n.set(-dir.x * 0.5, 0.8, -dir.z * 0.5), 1.6, { ink });
+    this.bloodHit(c.clone().addScaledVector(UPV, -0.35), _n.set(dir.z, 0.2, -dir.x), 1.2, { ink });
+    if (!ink) this.goreChunks(c, dir, 12, 1.6);
+    // the body keeps pumping blood out where it falls, and it spreads into a wide pool
+    const at = c.clone();
+    this.spurt((out) => out.copy(at).addScaledVector(UPV, -0.6), dir, 2.4, 1.3, ink);
+    this.bloodPool(p, 2.1, 0.5, ink);
+    this.bloodPool(p.clone().addScaledVector(dir, 0.9), 1.4, 1.1, ink);
+    this.bloodPool(p.clone().addScaledVector(dir, -0.5), 1.1, 1.8, ink);
   },
 });
 const UPV = new THREE.Vector3(0, 1, 0);

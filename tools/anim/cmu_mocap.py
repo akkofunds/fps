@@ -17,7 +17,11 @@ to sit the rig on the ground and sync the cycle to the run speed:
     hipX/Z[f]  the pelvis' sway / surge around its average path (fraction of leg length)
     stride     ground covered per cycle (fraction of leg length), dur (s)
 
-usage: python3 cmu_mocap.py ASF AMC OUT.json --cycle [--start F --end F] | --range A B
+A clip (--mode clip) also gets its flight marks when it holds a jump: take (last foot leaves the
+floor), apex (pelvis highest) and land (first foot back down), in seconds from the clip start.
+
+usage: python3 cmu_mocap.py ASF AMC OUT.json [--mode cycle|clip] [--start F --end F] [--step K]
+       [--fps HZ]   (capture rate; most CMU trials are 120 Hz, some subjects (e.g. 75, 88) are 60 Hz)
 """
 import json, math, sys
 import numpy as np
@@ -251,14 +255,23 @@ def main():
     clearL = np.minimum(ankL - rest['aL'], toeL - rest['tL'])
     clearR = np.minimum(ankR - rest['aR'], toeR - rest['tR'])
     clear = np.maximum(0, np.minimum(clearL, clearR))
-    res = {'src': amc.split('/')[-1], 'fps': 120, 'bones': GAME, 'n': len(frames), 'legLen': L}
+    HZ = float(opts.get('--fps', 120))
+    res = {'src': amc.split('/')[-1], 'fps': HZ, 'bones': GAME, 'n': len(frames), 'legLen': L}
     mode = opts.get('--mode', 'cycle')
     if mode == 'cycle':
-        # one stride: left foot strike → next left foot strike
-        contact = clearL < 0.012
-        strikes = [i for i in range(1, len(contact)) if contact[i] and not contact[i - 1]]
+        # one stride: left foot strike → next left foot strike. Short clips may hold only one left
+        # strike: then take right strike → right strike and roll it round to start at the left one
+        def strikes_of(c):
+            con = c < 0.012
+            return [i for i in range(1, len(con)) if con[i] and not con[i - 1]]
+        strikes, roll_from = strikes_of(clearL), None
         if len(strikes) < 2:
-            raise SystemExit('no full cycle found: strikes %s' % strikes)
+            sR, sL = strikes_of(clearR), strikes
+            pairs = [(a, b) for a, b in zip(sR, sR[1:]) if any(a < x < b for x in sL)]
+            if not pairs:
+                raise SystemExit('no full cycle found: strikes L %s R %s' % (sL, sR))
+            strikes = list(pairs[len(pairs) // 2])
+            roll_from = next(x for x in sL if strikes[0] < x < strikes[1])
         # take the middle cycle (steady state)
         k = max(0, len(strikes) // 2 - 1)
         s0, s1 = strikes[k], strikes[k + 1]
@@ -276,27 +289,102 @@ def main():
             hx[j] = (r[0] - lin[0]) / L; hz[j] = (r[2] - lin[2]) / L
             hy[j] = (r[1] - floor) / L
             cl[j] = (clear[i0] * (1 - u) + clear[i1] * u) / L
-        # make the loop seamless: ease the tail of the cycle into its head
+        # make the loop seamless: the pose one sample past the end (frame s1) should be the first
+        # pose again; spread the leftover difference over the cycle, q'[j] = q[j]·slerp(I, q_end⁻¹·q_0, j/N)
+        I = np.array([0.0, 0.0, 0.0, 1.0])
+        for b in range(len(GAME)):
+            corr = qmul(qinv(Q[s1, b]), q[0, b])
+            if corr[3] < 0: corr = -corr
+            for j in range(N):
+                q[j, b] = qmul(q[j, b], slerp(I, corr, j / N))
+        # …and the same for the pelvis height and the foot clearance (sway and surge are measured
+        # from the straight s0 → s1 path, so they already start and end at 0)
+        ey = (roots[s1][1] - floor) / L
         for j in range(N):
-            w = max(0.0, (j - (N - 8)) / 8.0)
-            if w > 0:
+            w = j / N
+            hy[j] += (hy[0] - ey) * w
+            cl[j] += (cl[0] - clear[s1] / L) * w
+        roll = 0
+        if roll_from is not None:
+            # the loop is seamless now, so it can start anywhere: start it at the left strike
+            roll = int(round((roll_from - s0) / n * N)) % N
+            q = np.roll(q, -roll, axis=0); cl = np.roll(cl, -roll); hx = np.roll(hx, -roll); hz = np.roll(hz, -roll); hy = np.roll(hy, -roll)
+        # per-foot contact windows (phase of touch-down and lift-off, 0 = left strike), which the game
+        # uses to time-warp the cycle: the stance shortens as the speed goes up, the swing keeps its time
+        start = roll_from if roll_from is not None else s0
+        # contact: a point of the foot (ankle, ball or toe tip) both near its resting height and
+        # nearly still (the tip is the last thing to leave the ground at toe-off), with one-frame gaps
+        # closed; sampled round the periodic cycle s0..s1
+        def contact(k0):
+            pts = feet[:, k0:k0 + 3, :]
+            h = pts[:, :, 1] - np.percentile(pts[:, :, 1], 4, axis=0)
+            v = np.zeros(h.shape)
+            v[1:] = np.hypot(np.diff(pts[:, :, 0], axis=0), np.diff(pts[:, :, 2], axis=0)) * HZ
+            v[0] = v[1]
+            return np.any((h < 0.045) & (v < 0.9), axis=1)
+        def window(con):
+            seq = [bool(con[s0 + (start - s0 + k) % n]) for k in range(n)]
+            for k in range(n):
+                if not seq[k] and seq[k - 1] and seq[(k + 1) % n]: seq[k] = True
+            runs, k = [], 0
+            while k < n:
+                if seq[k] and not seq[k - 1]:
+                    e = k
+                    while seq[(e + 1) % n] and e - k < n: e += 1
+                    runs.append((k, e + 1))
+                k += 1
+            on, off = max(runs, key=lambda r: r[1] - r[0]) if runs else (0, n // 3)
+            if on > n * 0.8: on -= n; off -= n   # a strike just before the start: negative phase
+            return [round(on / n, 4), round(off / n, 4)]
+        cL, cR = window(contact(0)), window(contact(3))
+        if '--asym' not in a:
+            # symmetric cycle: average the stride with its own mirror image half a cycle later, so
+            # both legs move alike and the two steps take exactly the same time (the capture's small
+            # left/right differences are noise as far as the game is concerned)
+            H2 = N // 2
+            MIR = [GAME.index(g.replace('_L', '_X').replace('_R', '_L').replace('_X', '_R')) for g in GAME]
+            q2 = q.copy()
+            for j in range(N):
+                jj = (j + H2) % N
                 for b in range(len(GAME)):
-                    q[j, b] = slerp(q[j, b], q[0, b] if j == N - 1 else q[j, b], 0)
-        res.update({'mode': 'cycle', 'N': N, 'dur': n / 120.0, 'stride': float(math.hypot(travel[0], travel[2]) / L),
-                    'speed': float(math.hypot(travel[0], travel[2]) / (n / 120.0)),
+                    m = q[jj, MIR[b]] * np.array([1.0, -1.0, -1.0, 1.0])
+                    q2[j, b] = slerp(q[j, b], m, 0.5)
+            q = q2
+            sh = lambda v, sgn=1.0: np.array([(v[j] + sgn * v[(j + H2) % N]) / 2 for j in range(N)])
+            cl, hy, hz, hx = sh(cl), sh(hy), sh(hz), sh(hx, -1.0)
+            on = (cL[0] + cR[0] - 0.5) / 2; off = (cL[1] + cR[1] - 0.5) / 2
+            cL, cR = [round(on, 4), round(off, 4)], [round(on + 0.5, 4), round(off + 0.5, 4)]
+        res['contactL'] = cL; res['contactR'] = cR
+        res.update({'mode': 'cycle', 'N': N, 'dur': n / HZ, 'stride': float(math.hypot(travel[0], travel[2]) / L),
+                    'speed': float(math.hypot(travel[0], travel[2]) / (n / HZ)),
                     'q': [round(float(v), 5) for v in q.reshape(-1)], 'clear': [round(float(v), 4) for v in cl],
                     'hipX': [round(float(v), 4) for v in hx], 'hipZ': [round(float(v), 4) for v in hz], 'hipY': [round(float(v), 4) for v in hy]})
-        print('%s: frames %d..%d (%d, %.3fs), stride %.2fm, speed %.2fm/s, leg %.2fm' % (res['src'], f0 + s0, f0 + s1, n, n / 120, res['stride'] * L, res['speed'], L))
+        print('%s: frames %d..%d (%d, %.3fs), stride %.2fm, speed %.2fm/s, leg %.2fm' % (res['src'], f0 + s0, f0 + s1, n, n / HZ, res['stride'] * L, res['speed'], L))
     else:
         step = int(opts.get('--step', 4))
         idx = list(range(0, len(frames), step))
         q = Q[idx]
         r0 = roots[idx[0]]
-        res.update({'mode': 'clip', 'fps': 120 / step, 'N': len(idx),
+        # flight: the longest run of frames with both feet clear of the floor
+        air = clear > 0.03
+        best, k = (0, 0), 0
+        while k < len(air):
+            if air[k]:
+                j = k
+                while j < len(air) and air[j]: j += 1
+                if j - k > best[1] - best[0]: best = (k, j)
+                k = j
+            else: k += 1
+        if best[1] > best[0]:
+            a0, a1 = best
+            apex = a0 + int(np.argmax(roots[a0:a1, 1]))
+            res['marks'] = {'take': round(a0 / HZ, 4), 'apex': round(apex / HZ, 4), 'land': round(a1 / HZ, 4)}
+            print('flight: frames %d..%d (%.3fs), apex %d, peak %.2fm' % (f0 + a0, f0 + a1, (a1 - a0) / HZ, f0 + apex, roots[apex, 1] - floor))
+        res.update({'mode': 'clip', 'fps': HZ / step, 'N': len(idx),
                     'q': [round(float(v), 5) for v in q.reshape(-1)], 'clear': [round(float(clear[i] / L), 4) for i in idx],
                     'hipX': [round(float((roots[i][0] - r0[0]) / L), 4) for i in idx], 'hipZ': [round(float((roots[i][2] - r0[2]) / L), 4) for i in idx],
                     'hipY': [round(float((roots[i][1] - floor) / L), 4) for i in idx]})
-        print('%s: clip %d frames at %.0f fps' % (res['src'], len(idx), 120 / step))
+        print('%s: clip %d frames at %.0f fps' % (res['src'], len(idx), HZ / step))
     json.dump(res, open(out, 'w'), separators=(',', ':'))
 
 
