@@ -162,7 +162,9 @@ export class Hud {
   _tags(m) {
     const cam = m.camera, W = this.app.width, H = this.app.height;
     const shown = this._shownTags || (this._shownTags = []);
+    const arrows = this._shownArrows || (this._shownArrows = []);
     shown.length = 0;
+    arrows.length = 0;
     for (const e of m.ents.values()) {
       if (e === m.local) continue;
       let t = this.tags.get(e.n);
@@ -201,9 +203,10 @@ export class Hud {
         }
       }
       if (!vis && t._vis !== false) { t._vis = false; t.style.display = 'none'; }
-      // off-screen enemy indicator: a red arrow on the screen edge pointing at them (+ distance)
+      // off-screen enemy indicator: a red arrow on the screen edge pointing at them (+ distance).
+      // Not while their name tag is up: right at the screen edge the two would sit on each other.
       let off = false;
-      if (e.alive && e.view.root.visible && m.local.alive) {
+      if (!vis && e.alive && e.view.root.visible && m.local.alive) {
         cv.set(e.pos.x, e.pos.y + 1.2, e.pos.z);
         const d = cv.distanceTo(cam.position);
         cv.applyMatrix4(cam.matrixWorldInverse); // camera space: x right, y up, -z forward
@@ -219,9 +222,22 @@ export class Hud {
           t._arrow.firstChild.style.transform = `rotate(${a.toFixed(3)}rad)`;
           const dm = Math.round(d);
           if (t._dm !== dm) { t._dm = dm; t._ad.textContent = `${dm}m`; }
+          t._ax = x; t._ay = y; t._adist = d;
+          arrows.push(t);
         }
       }
-      if (t._arrow && t._off !== off) { t._off = off; t._arrow.style.display = off ? 'block' : 'none'; }
+      if (!off && t._arrow && t._off !== false) { t._off = false; t._arrow.style.display = 'none'; }
+    }
+    // several fighters off the same edge would stack their arrows and distances into one smear:
+    // only the nearest one in each spot shows
+    arrows.sort((a, b) => a._adist - b._adist);
+    const placedA = this._placedArrows || (this._placedArrows = []);
+    placedA.length = 0;
+    for (const t of arrows) {
+      let ok = true;
+      for (const q of placedA) if (Math.abs(q._ax - t._ax) < 44 && Math.abs(q._ay - t._ay) < 40) { ok = false; break; }
+      if (ok) placedA.push(t);
+      if (t._off !== ok) { t._off = ok; t._arrow.style.display = ok ? 'block' : 'none'; }
     }
     // tags that would overlap a nearer one are hidden, so a row of fighters (or the practice range's
     // dummies) never piles up into one unreadable smear of names
